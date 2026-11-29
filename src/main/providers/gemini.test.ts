@@ -365,4 +365,89 @@ describe('createGeminiAdapter self-healing & transport resilience', () => {
     expect(failed.usage.status).toBe('error')
     expect(failed.usage.errorMessage).toContain('UNABLE_TO_VERIFY_LEAF_SIGNATURE')
   })
+  it('proactively rotates __Secure-1PSIDTS before it expires (no failure needed) and rate-limits RotateCookies', async () => {
+    let clock = 1_000_000
+    let stored: GeminiCookieCredential = {
+      cookieHeader: '__Secure-1PSID=psid_ok; __Secure-1PSIDTS=ts_v1',
+      source: 'imported_cookie'
+    }
+    const calls: NetHttpRequestOptions[] = []
+    let rotateCount = 0
+    const adapter = createGeminiAdapter(
+      () => stored,
+      (next) => {
+        stored = next
+      },
+      async (req): Promise<NetHttpResponse> => {
+        calls.push(req)
+        if (req.url.includes('RotateCookies')) {
+          rotateCount += 1
+          return {
+            status: 200,
+            headers: { 'set-cookie': [`__Secure-1PSIDTS=ts_v${rotateCount + 1}; Path=/; Secure`] },
+            body: ''
+          }
+        }
+        return { status: 200, headers: {}, body: validGraphqlBody }
+      },
+      () => clock
+    )
+
+    // Fresh import: no rotation on first collect
+    expect((await adapter.collect()).usage.status).toBe('ok')
+    expect(rotateCount).toBe(0)
+
+    // 5 minutes later: still no rotation
+    clock += 5 * 60_000
+    await adapter.collect()
+    expect(rotateCount).toBe(0)
+
+    // 9 minutes after import: rotates before querying, even though the query would succeed
+    clock += 4 * 60_000
+    const res = await adapter.collect()
+    expect(res.usage.status).toBe('ok')
+    expect(rotateCount).toBe(1)
+    expect(stored.cookieHeader).toContain('__Secure-1PSIDTS=ts_v2')
+    const lastQuery = calls[calls.length - 1]
+    expect(lastQuery.headers?.Cookie).toContain('__Secure-1PSIDTS=ts_v2')
+
+    // Next minute: schedule restarted from the rotation, no extra call
+    clock += 60_000
+    await adapter.collect()
+    expect(rotateCount).toBe(1)
+  })
+
+  it('does not hammer RotateCookies when the session is dead (at most once per minute)', async () => {
+    let clock = 5_000_000
+    const stored: GeminiCookieCredential = {
+      cookieHeader: '__Secure-1PSID=dead; __Secure-1PSIDTS=dead_ts',
+      source: 'imported_cookie'
+    }
+    let rotateCount = 0
+    const adapter = createGeminiAdapter(
+      () => stored,
+      undefined,
+      async (req): Promise<NetHttpResponse> => {
+        if (req.url.includes('RotateCookies')) {
+          rotateCount += 1
+          return { status: 401, headers: {}, body: '' }
+        }
+        return { status: 302, headers: { location: 'https://accounts.google.com/ServiceLogin' }, body: '' }
+      },
+      () => clock
+    )
+
+    const first = await adapter.collect()
+    expect(first.usage.status).toBe('auth_required')
+    expect(first.diagnostic).toContain('rotate=401')
+    expect(rotateCount).toBe(1)
+
+    clock += 10_000
+    await adapter.collect()
+    expect(rotateCount).toBe(1)
+
+    clock += 60_000
+    await adapter.collect()
+    expect(rotateCount).toBe(2)
+  })
 })

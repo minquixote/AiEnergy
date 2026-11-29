@@ -549,6 +549,15 @@ export function SettingsView({
                           </strong>
                         </p>
 
+                        <p
+                          className="text-[10px] leading-relaxed"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          ※ 연결이 자주 끊기면: Chrome/Edge 쿠키는 기기 바인딩(DBSC)으로 앱에서 갱신이
+                          막혀 몇 시간 내 만료될 수 있습니다. <strong>Firefox</strong>에서 로그인한 뒤
+                          복사하거나, 복사 후 해당 브라우저 창을 닫아 주세요.
+                        </p>
+
                         <textarea
                           id="input-session-gemini"
                           rows={3}

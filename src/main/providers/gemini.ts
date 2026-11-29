@@ -1,6 +1,6 @@
 import type { ProviderAuthSource, ProviderUsage } from '../../shared/types'
 import { delay, runSingleFlightCollection, type ProviderAdapter, type ProviderCollectResult } from './base'
-import { mergeSetCookieHeaders } from './cookieMerge'
+import { mergeSetCookieHeaders, parseCookieHeaderPairs } from './cookieMerge'
 import type { GeminiCookieCredential } from './geminiAuth'
 import { buildGeminiProviderUsage, parseGeminiGraphqlResponse } from './geminiParser'
 import {
@@ -20,6 +20,26 @@ const GEMINI_USAGE_QUERY_VARIABLES = JSON.stringify({
 })
 const GOOGLE_ROTATE_COOKIES_URL = 'https://accounts.google.com/RotateCookies'
 const GOOGLE_ROTATE_COOKIES_BODY = '[000,"-0000000000000000000"]'
+
+/**
+ * `__Secure-1PSIDTS` is short-lived. Rotating only *after* a failure is too late: once it has
+ * expired, RotateCookies itself is usually refused (401) and the session is lost. Rotate it
+ * proactively before it expires (reference client gemini-webapi uses a 600s timer).
+ */
+export const GEMINI_PROACTIVE_ROTATE_INTERVAL_MS = 9 * 60_000
+/** Never call RotateCookies more than once per minute (avoids 429 from accounts.google.com). */
+export const GEMINI_MIN_ROTATE_GAP_MS = 60_000
+
+const GEMINI_COOKIE_RECOVERY_HINT =
+  ' Chrome/Edge 등 Chromium 브라우저의 Google 쿠키는 기기 바인딩(DBSC) 때문에 외부 앱에서 갱신되지 않아 빨리 만료될 수 있습니다. ' +
+  'Firefox에서 로그인한 쿠키를 사용하거나, 복사 후 해당 브라우저 창을 닫아 주세요.'
+
+function getPrimarySessionId(cookieHeader: string): string | null {
+  for (const [name, value] of parseCookieHeaderPairs(cookieHeader)) {
+    if (name === '__Secure-1PSID') return value
+  }
+  return null
+}
 
 export function buildGeminiUsageGraphqlUrl(authUserIndex?: number): string {
   const userPrefix =
@@ -102,8 +122,16 @@ export function resolveGeminiAuthSource(
 export function createGeminiAdapter(
   getImportedCookie: () => GeminiCookieCredential | null,
   saveImportedCookie?: (credential: GeminiCookieCredential) => void,
-  transport: NetHttpTransport = netHttpRequest
+  transport: NetHttpTransport = netHttpRequest,
+  now: () => number = Date.now
 ): ProviderAdapter {
+  // Per-session rotation bookkeeping (reset whenever a different __Secure-1PSID is imported)
+  const rotationState: { psid: string | null; scheduleBaseAt: number; lastAttemptAt: number } = {
+    psid: null,
+    scheduleBaseAt: 0,
+    lastAttemptAt: 0
+  }
+
   const persistMergedCookies = (
     cred: GeminiCookieCredential,
     response: NetHttpResponse
@@ -201,6 +229,39 @@ export function createGeminiAdapter(
 
         try {
           const authUserLabel = activeCred.authUserIndex ? `u/${activeCred.authUserIndex}` : 'u/0'
+
+          let rotatedNames: string[] = []
+          let rotateNote = ''
+
+          const psid = getPrimarySessionId(activeCred.cookieHeader)
+          if (psid !== rotationState.psid) {
+            // Newly imported session: its 1PSIDTS was just issued, so schedule from now
+            rotationState.psid = psid
+            rotationState.scheduleBaseAt = now()
+            rotationState.lastAttemptAt = 0
+          }
+
+          const attemptRotation = async (): Promise<boolean> => {
+            rotationState.lastAttemptAt = now()
+            const rotation = await tryRotateGoogleCookies(activeCred!)
+            if (rotation.rotated) {
+              activeCred = rotation.cred
+              rotationState.scheduleBaseAt = now()
+              for (const name of rotation.updatedNames) {
+                if (!rotatedNames.includes(name)) rotatedNames.push(name)
+              }
+              rotateNote = ''
+              return true
+            }
+            rotateNote = rotation.status !== undefined ? `, rotate=${rotation.status}` : ', rotate=network_error'
+            return false
+          }
+
+          // Proactive rotation: renew 1PSIDTS before Google expires it
+          if (now() - rotationState.scheduleBaseAt >= GEMINI_PROACTIVE_ROTATE_INTERVAL_MS) {
+            await attemptRotation()
+          }
+
           let response = await executeUsageQuery(activeCred)
           activeCred = persistMergedCookies(activeCred, response).cred
 
@@ -212,22 +273,14 @@ export function createGeminiAdapter(
           const needsCookieRescue =
             isHttpAuthFailure(response.status) || parsedOutcome?.kind === 'auth_required'
 
-          let rotatedNames: string[] = []
-          let rotateNote = ''
-
-          if (needsCookieRescue) {
-            const rotation = await tryRotateGoogleCookies(activeCred)
-            if (rotation.rotated) {
-              activeCred = rotation.cred
-              rotatedNames = rotation.updatedNames
+          if (needsCookieRescue && now() - rotationState.lastAttemptAt >= GEMINI_MIN_ROTATE_GAP_MS) {
+            if (await attemptRotation()) {
               response = await executeUsageQuery(activeCred)
               activeCred = persistMergedCookies(activeCred, response).cred
               parsedOutcome =
                 response.status >= 200 && response.status < 300
                   ? parseGeminiGraphqlResponse(response.body)
                   : null
-            } else if (rotation.status !== undefined) {
-              rotateNote = `, rotate=${rotation.status}`
             }
           }
 
@@ -235,7 +288,8 @@ export function createGeminiAdapter(
           if (isHttpAuthFailure(response.status)) {
             const redirectHost = formatRedirectHost(response)
             return makeAuthRequiredResult(
-              'Gemini 브라우저 쿠키가 만료되었거나 유효하지 않습니다. 설정에서 gemini.google.com/usage 쿠키를 다시 붙여넣어 주세요.',
+              'Gemini 브라우저 쿠키가 만료되었거나 유효하지 않습니다. 설정에서 gemini.google.com/usage 쿠키를 다시 붙여넣어 주세요.' +
+                GEMINI_COOKIE_RECOVERY_HINT,
               response.status,
               `Gemini 인증 실패 (HTTP ${response.status}, ${authUserLabel}${redirectHost}${rotateNote})`
             )
@@ -265,7 +319,8 @@ export function createGeminiAdapter(
 
           if (outcome.kind === 'auth_required') {
             return makeAuthRequiredResult(
-              'Gemini 로그인 세션이 만료되었습니다. 설정에서 쿠키를 다시 복사해 붙여넣어 주세요.',
+              'Gemini 로그인 세션이 만료되었습니다. 설정에서 쿠키를 다시 복사해 붙여넣어 주세요.' +
+                GEMINI_COOKIE_RECOVERY_HINT,
               response.status,
               `Gemini 세션 만료 (viewer=null, ${authUserLabel}${rotateNote})`
             )
