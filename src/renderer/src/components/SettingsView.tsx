@@ -514,6 +514,33 @@ export function SettingsView({
                           Gemini AI Pro / Ultra 웹 사용량 연결
                         </div>
                         <button
+                          id="btn-login-gemini"
+                          type="button"
+                          onClick={() => onOpenLogin('gemini')}
+                          className="flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--text-primary)',
+                            color: 'var(--surface-shell)'
+                          }}
+                        >
+                          <LogIn className="h-3 w-3 shrink-0" />
+                          앱에서 Google 로그인 (권장)
+                        </button>
+                        <p
+                          className="text-[10px] leading-relaxed"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          앱 전용 창에서 Google에 로그인한 뒤 창을 닫으면, 앱이 로그인 세션을 직접
+                          유지해 자주 끊기지 않습니다. Google이 이 창의 로그인을 막으면(“안전하지 않은
+                          브라우저”) 아래 쿠키 붙여넣기 방식을 사용해 주세요.
+                        </p>
+                        <div
+                          className="pt-1 text-[10.5px] font-semibold"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          또는 브라우저 쿠키 붙여넣기
+                        </div>
+                        <button
                           id="btn-open-external-gemini"
                           type="button"
                           onClick={() => onOpenExternalProviderPage('gemini')}
@@ -553,9 +580,9 @@ export function SettingsView({
                           className="text-[10px] leading-relaxed"
                           style={{ color: 'var(--text-secondary)' }}
                         >
-                          ※ 연결이 자주 끊기면: Chrome/Edge 쿠키는 기기 바인딩(DBSC)으로 앱에서 갱신이
-                          막혀 몇 시간 내 만료될 수 있습니다. <strong>Firefox</strong>에서 로그인한 뒤
-                          복사하거나, 복사 후 해당 브라우저 창을 닫아 주세요.
+                          ※ Windows Chrome/Edge에서 복사한 쿠키는 기기 바인딩(DBSC) 때문에 앱에서
+                          갱신할 수 없어 빨리 만료됩니다. 가능하면 위의{' '}
+                          <strong>앱에서 Google 로그인</strong>을 사용해 주세요.
                         </p>
 
                         <textarea

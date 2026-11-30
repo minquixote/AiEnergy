@@ -4,6 +4,8 @@ import type { ProviderAdapter } from './base'
 import { createChatGptAdapter } from './chatgpt'
 import { createClaudeAdapter } from './claude'
 import { createGeminiAdapter } from './gemini'
+import { createGeminiPartitionAccess } from './geminiPartition'
+import { netHttpRequest } from './netHttp'
 
 export interface ProviderRegistry {
   get(id: ProviderId): ProviderAdapter | null
@@ -15,7 +17,10 @@ export function createProviderRegistry(store: AppStore): ProviderRegistry {
     chatgpt: createChatGptAdapter(() => store.getImportedChatGptSession()),
     gemini: createGeminiAdapter(
       () => store.getImportedGeminiCookie(),
-      (cred) => store.saveImportedGeminiCookie(cred)
+      (cred) => store.saveImportedGeminiCookie(cred),
+      netHttpRequest,
+      Date.now,
+      createGeminiPartitionAccess()
     ),
     claude: createClaudeAdapter(() => store.getImportedClaudeCookie())
   }

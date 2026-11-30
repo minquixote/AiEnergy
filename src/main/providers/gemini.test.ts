@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { buildGeminiUsageGraphqlUrl, createGeminiAdapter } from './gemini'
+import {
+  buildGeminiUsageGraphqlUrl,
+  createGeminiAdapter,
+  resolveGeminiAuthSource,
+  type GeminiPartitionAccess
+} from './gemini'
 import { parseImportedGeminiCookie, type GeminiCookieCredential } from './geminiAuth'
 import {
   buildGeminiProviderUsage,
@@ -449,5 +454,119 @@ describe('createGeminiAdapter self-healing & transport resilience', () => {
     clock += 60_000
     await adapter.collect()
     expect(rotateCount).toBe(2)
+  })
+  it('prefers the in-app login partition: no Cookie header, jar-managed rotation, imported cookie untouched', async () => {
+    let clock = 9_000_000
+    const imported: GeminiCookieCredential = {
+      cookieHeader: '__Secure-1PSID=pasted; __Secure-1PSIDTS=pasted_ts',
+      source: 'imported_cookie'
+    }
+    let saved = 0
+    const importedCalls: NetHttpRequestOptions[] = []
+    const partitionCalls: NetHttpRequestOptions[] = []
+    let rotateCount = 0
+    const partition: GeminiPartitionAccess = {
+      getSessionId: async () => 'jar_psid',
+      transport: async (req): Promise<NetHttpResponse> => {
+        partitionCalls.push(req)
+        if (req.url.includes('RotateCookies')) {
+          rotateCount += 1
+          return {
+            status: 200,
+            headers: { 'set-cookie': ['__Secure-1PSIDTS=jar_new; Path=/; Secure'] },
+            body: ''
+          }
+        }
+        return { status: 200, headers: {}, body: validGraphqlBody }
+      }
+    }
+
+    const adapter = createGeminiAdapter(
+      () => imported,
+      () => {
+        saved += 1
+      },
+      async (req) => {
+        importedCalls.push(req)
+        return { status: 200, headers: {}, body: validGraphqlBody }
+      },
+      () => clock,
+      partition
+    )
+
+    const first = await adapter.collect()
+    expect(first.usage.status).toBe('ok')
+    expect(first.diagnostic).toContain('app_login')
+    expect(importedCalls).toHaveLength(0)
+    expect(partitionCalls[0].headers?.Cookie).toBeUndefined()
+
+    clock += 9 * 60_000
+    const second = await adapter.collect()
+    expect(second.usage.status).toBe('ok')
+    expect(rotateCount).toBe(1)
+    expect(second.diagnostic).toContain('쿠키 자동 갱신(__Secure-1PSIDTS)')
+    expect(saved).toBe(0)
+  })
+
+  it('falls back to the pasted cookie when the in-app partition has no Google session', async () => {
+    const imported: GeminiCookieCredential = {
+      cookieHeader: '__Secure-1PSID=pasted; __Secure-1PSIDTS=pasted_ts',
+      source: 'imported_cookie'
+    }
+    const importedCalls: NetHttpRequestOptions[] = []
+    const adapter = createGeminiAdapter(
+      () => imported,
+      undefined,
+      async (req) => {
+        importedCalls.push(req)
+        return { status: 200, headers: {}, body: validGraphqlBody }
+      },
+      Date.now,
+      {
+        getSessionId: async () => null,
+        transport: async () => {
+          throw new Error('partition transport must not be used')
+        }
+      }
+    )
+
+    const res = await adapter.collect()
+    expect(res.usage.status).toBe('ok')
+    expect(res.diagnostic).toContain('cookie')
+    expect(importedCalls[0].headers?.Cookie).toContain('__Secure-1PSID=pasted')
+  })
+
+  it('reports an expired in-app session with re-login guidance', async () => {
+    const adapter = createGeminiAdapter(
+      () => null,
+      undefined,
+      undefined,
+      Date.now,
+      {
+        getSessionId: async () => 'jar_psid',
+        transport: async (req): Promise<NetHttpResponse> =>
+          req.url.includes('RotateCookies')
+            ? { status: 401, headers: {}, body: '' }
+            : {
+                status: 302,
+                headers: { location: 'https://accounts.google.com/ServiceLogin' },
+                body: ''
+              }
+      }
+    )
+
+    const res = await adapter.collect()
+    expect(res.usage.status).toBe('auth_required')
+    expect(res.usage.errorMessage).toContain('앱에서 Google 로그인')
+    expect(res.diagnostic).toContain('app_login')
+    expect(res.diagnostic).toContain('rotate=401')
+  })
+
+  it('resolves auth source with the in-app login taking precedence over a pasted cookie', async () => {
+    const cookie: GeminiCookieCredential = { cookieHeader: '__Secure-1PSID=x', source: 'imported_cookie' }
+    expect(await resolveGeminiAuthSource(() => cookie, async () => 'jar')).toBe('browser_partition')
+    expect(await resolveGeminiAuthSource(() => cookie, async () => null)).toBe('imported_cookie')
+    expect(await resolveGeminiAuthSource(() => null, async () => null)).toBe('none')
+    expect(await resolveGeminiAuthSource(() => cookie)).toBe('imported_cookie')
   })
 })

@@ -24,6 +24,7 @@ import { resolveClaudeAuthSource } from './providers/claude'
 import { parseImportedClaudeCookie } from './providers/claudeAuth'
 import { resolveGeminiAuthSource } from './providers/gemini'
 import { parseImportedGeminiCookie } from './providers/geminiAuth'
+import { getGeminiPartitionSessionId } from './providers/geminiPartition'
 import { clearProviderSession, openProviderLoginWindow } from './providers/loginWindow'
 import { buildMockUsages, nudgeMockUsages } from './providers/mock'
 import { createProviderRegistry, type ProviderRegistry } from './providers/registry'
@@ -319,6 +320,8 @@ export class EnergyCoordinator {
         }
       }
       this.store.saveImportedGeminiCookie(parsed.credential)
+      // An explicitly pasted cookie replaces any earlier in-app Google login
+      await clearProviderSession('gemini').catch(() => undefined)
     } else {
       const parsed = parseImportedClaudeCookie(rawInput)
       if (!parsed.ok || !parsed.credential) {
@@ -370,9 +373,23 @@ export class EnergyCoordinator {
         }
       } else {
         this.rateLimitBackoff.delete(closedId)
-        void this.syncAuthSources().then(() => this.refreshSingleProvider(closedId))
+        void this.afterLoginWindowClosed(closedId)
+          .then(() => this.syncAuthSources())
+          .then(() => this.refreshSingleProvider(closedId))
       }
     })
+  }
+
+  /**
+   * A completed in-app Google login supersedes a previously pasted Gemini cookie, so the
+   * self-maintained partition session is used instead of the short-lived copied one.
+   */
+  private async afterLoginWindowClosed(providerId: ProviderId): Promise<void> {
+    if (providerId !== 'gemini') return
+    const sessionId = await getGeminiPartitionSessionId().catch(() => null)
+    if (sessionId && this.store.getImportedGeminiCookie()) {
+      this.store.clearImportedGeminiCookie()
+    }
   }
 
   async disconnectProvider(providerId: ProviderId): Promise<AppSnapshot> {
@@ -426,11 +443,14 @@ export class EnergyCoordinator {
   }
 
   private async syncAuthSources(): Promise<void> {
-    const [chatgpt, claude] = await Promise.all([
+    const [chatgpt, claude, gemini] = await Promise.all([
       resolveChatGptAuthSource(() => this.store.getImportedChatGptSession()),
-      resolveClaudeAuthSource(() => this.store.getImportedClaudeCookie())
+      resolveClaudeAuthSource(() => this.store.getImportedClaudeCookie()),
+      resolveGeminiAuthSource(
+        () => this.store.getImportedGeminiCookie(),
+        () => getGeminiPartitionSessionId().catch(() => null)
+      )
     ])
-    const gemini = resolveGeminiAuthSource(() => this.store.getImportedGeminiCookie())
     this.authSources = { chatgpt, gemini, claude }
   }
 
