@@ -3,8 +3,9 @@ import {
   buildGeminiUsageGraphqlUrl,
   createGeminiAdapter,
   resolveGeminiAuthSource,
-  type GeminiPartitionAccess
+  type GeminiBridgeSource
 } from './gemini'
+import type { GeminiBridgeReport } from './geminiBridge'
 import { parseImportedGeminiCookie, type GeminiCookieCredential } from './geminiAuth'
 import {
   buildGeminiProviderUsage,
@@ -251,6 +252,41 @@ describe('parseGeminiUsageDomText', () => {
   })
 })
 
+describe('parseGeminiGraphqlResponse signed-out responses', () => {
+  // Shape observed from a real signed-out Chromium request (HTTP 200, no XSSI prefix)
+  const signedOutBody = JSON.stringify([
+    {
+      data: {
+        viewer: {
+          rpcs: {
+            getUserStatus: { featureGates: ['CAN_ENROLL_IN_AUREUS'] },
+            getUsageInfo: null,
+            id: 'ViewerRpcs__viewer_rpcs_v1',
+            getG1Interventions: null
+          }
+        }
+      },
+      errors: [
+        {
+          message: 'The caller does not have permission',
+          errorType: 'DATA_FETCHING_EXCEPTION',
+          path: ['viewer', 'rpcs', 'getUsageInfo'],
+          extensions: { status: { code: 7, message: 'The caller does not have permission' } }
+        }
+      ]
+    }
+  ])
+
+  it('treats getUsageInfo permission errors as auth_required instead of a schema change', () => {
+    expect(parseGeminiGraphqlResponse(signedOutBody).kind).toBe('auth_required')
+  })
+
+  it('still reports unrelated missing usage data as invalid', () => {
+    const body = JSON.stringify([{ data: { viewer: { rpcs: { getUsageInfo: null } } } }])
+    expect(parseGeminiGraphqlResponse(body).kind).toBe('invalid')
+  })
+})
+
 describe('createGeminiAdapter self-healing & transport resilience', () => {
   const validGraphqlBody = `)]}'\n${JSON.stringify([
     {
@@ -455,118 +491,104 @@ describe('createGeminiAdapter self-healing & transport resilience', () => {
     await adapter.collect()
     expect(rotateCount).toBe(2)
   })
-  it('prefers the in-app login partition: no Cookie header, jar-managed rotation, imported cookie untouched', async () => {
-    let clock = 9_000_000
-    const imported: GeminiCookieCredential = {
-      cookieHeader: '__Secure-1PSID=pasted; __Secure-1PSIDTS=pasted_ts',
+  describe('Chrome extension bridge', () => {
+    const report = (overrides: Partial<GeminiBridgeReport> = {}): GeminiBridgeReport => ({
+      receivedAt: 1_000_000,
+      fetchedAt: 1_000_000,
+      httpStatus: 200,
+      body: validGraphqlBody,
+      authUser: 0,
+      extensionVersion: '0.1.5',
+      ...overrides
+    })
+    const bridgeOf = (r: GeminiBridgeReport | null): GeminiBridgeSource => ({
+      getLatestReport: () => r,
+      getMaxAgeMs: () => 5 * 60_000
+    })
+    const failingTransport = async (): Promise<NetHttpResponse> => {
+      throw new Error('network must not be used when the bridge report is fresh')
+    }
+    const cookie: GeminiCookieCredential = {
+      cookieHeader: '__Secure-1PSID=pasted; __Secure-1PSIDTS=ts',
       source: 'imported_cookie'
     }
-    let saved = 0
-    const importedCalls: NetHttpRequestOptions[] = []
-    const partitionCalls: NetHttpRequestOptions[] = []
-    let rotateCount = 0
-    const partition: GeminiPartitionAccess = {
-      getSessionId: async () => 'jar_psid',
-      transport: async (req): Promise<NetHttpResponse> => {
-        partitionCalls.push(req)
-        if (req.url.includes('RotateCookies')) {
-          rotateCount += 1
-          return {
-            status: 200,
-            headers: { 'set-cookie': ['__Secure-1PSIDTS=jar_new; Path=/; Secure'] },
-            body: ''
-          }
-        }
-        return { status: 200, headers: {}, body: validGraphqlBody }
-      }
-    }
 
-    const adapter = createGeminiAdapter(
-      () => imported,
-      () => {
-        saved += 1
-      },
-      async (req) => {
-        importedCalls.push(req)
-        return { status: 200, headers: {}, body: validGraphqlBody }
-      },
-      () => clock,
-      partition
-    )
+    it('uses a fresh extension report without any network call', async () => {
+      const adapter = createGeminiAdapter(
+        () => cookie,
+        undefined,
+        failingTransport,
+        () => 1_000_000 + 60_000,
+        bridgeOf(report())
+      )
+      const res = await adapter.collect()
+      expect(res.usage.status).toBe('ok')
+      expect(res.usage.sessionRemainingPct).toBe(79)
+      expect(res.strategy).toBe('browser_extension')
+      expect(res.diagnostic).toContain('chrome_ext')
+    })
 
-    const first = await adapter.collect()
-    expect(first.usage.status).toBe('ok')
-    expect(first.diagnostic).toContain('app_login')
-    expect(importedCalls).toHaveLength(0)
-    expect(partitionCalls[0].headers?.Cookie).toBeUndefined()
+    it('maps a redirect seen by the extension to auth_required with Chrome guidance', async () => {
+      const adapter = createGeminiAdapter(
+        () => null,
+        undefined,
+        failingTransport,
+        () => 1_000_000,
+        bridgeOf(report({ httpStatus: 302, body: '' }))
+      )
+      const res = await adapter.collect()
+      expect(res.usage.status).toBe('auth_required')
+      expect(res.usage.errorMessage).toContain('Chrome에서 Gemini에 로그인')
+    })
 
-    clock += 9 * 60_000
-    const second = await adapter.collect()
-    expect(second.usage.status).toBe('ok')
-    expect(rotateCount).toBe(1)
-    expect(second.diagnostic).toContain('쿠키 자동 갱신(__Secure-1PSIDTS)')
-    expect(saved).toBe(0)
-  })
+    it('reports an extension-side fetch failure as an error', async () => {
+      const adapter = createGeminiAdapter(
+        () => null,
+        undefined,
+        failingTransport,
+        () => 1_000_000,
+        bridgeOf(report({ httpStatus: 0, body: '', error: 'Failed to fetch' }))
+      )
+      const res = await adapter.collect()
+      expect(res.usage.status).toBe('error')
+      expect(res.usage.errorMessage).toContain('Failed to fetch')
+    })
 
-  it('falls back to the pasted cookie when the in-app partition has no Google session', async () => {
-    const imported: GeminiCookieCredential = {
-      cookieHeader: '__Secure-1PSID=pasted; __Secure-1PSIDTS=pasted_ts',
-      source: 'imported_cookie'
-    }
-    const importedCalls: NetHttpRequestOptions[] = []
-    const adapter = createGeminiAdapter(
-      () => imported,
-      undefined,
-      async (req) => {
-        importedCalls.push(req)
-        return { status: 200, headers: {}, body: validGraphqlBody }
-      },
-      Date.now,
-      {
-        getSessionId: async () => null,
-        transport: async () => {
-          throw new Error('partition transport must not be used')
-        }
-      }
-    )
+    it('falls back to the pasted cookie when the extension report is stale', async () => {
+      const calls: NetHttpRequestOptions[] = []
+      const adapter = createGeminiAdapter(
+        () => cookie,
+        undefined,
+        async (req): Promise<NetHttpResponse> => {
+          calls.push(req)
+          return { status: 200, headers: {}, body: validGraphqlBody }
+        },
+        () => 1_000_000 + 6 * 60_000,
+        bridgeOf(report())
+      )
+      const res = await adapter.collect()
+      expect(res.usage.status).toBe('ok')
+      expect(res.diagnostic).toContain('cookie')
+      expect(calls[0].headers?.Cookie).toContain('__Secure-1PSID=pasted')
+    })
 
-    const res = await adapter.collect()
-    expect(res.usage.status).toBe('ok')
-    expect(res.diagnostic).toContain('cookie')
-    expect(importedCalls[0].headers?.Cookie).toContain('__Secure-1PSID=pasted')
-  })
+    it('explains a stale extension when there is no cookie to fall back to', async () => {
+      const adapter = createGeminiAdapter(
+        () => null,
+        undefined,
+        failingTransport,
+        () => 1_000_000 + 10 * 60_000,
+        bridgeOf(report())
+      )
+      const res = await adapter.collect()
+      expect(res.usage.status).toBe('error')
+      expect(res.usage.errorMessage).toContain('10분째')
+    })
 
-  it('reports an expired in-app session with re-login guidance', async () => {
-    const adapter = createGeminiAdapter(
-      () => null,
-      undefined,
-      undefined,
-      Date.now,
-      {
-        getSessionId: async () => 'jar_psid',
-        transport: async (req): Promise<NetHttpResponse> =>
-          req.url.includes('RotateCookies')
-            ? { status: 401, headers: {}, body: '' }
-            : {
-                status: 302,
-                headers: { location: 'https://accounts.google.com/ServiceLogin' },
-                body: ''
-              }
-      }
-    )
-
-    const res = await adapter.collect()
-    expect(res.usage.status).toBe('auth_required')
-    expect(res.usage.errorMessage).toContain('앱에서 Google 로그인')
-    expect(res.diagnostic).toContain('app_login')
-    expect(res.diagnostic).toContain('rotate=401')
-  })
-
-  it('resolves auth source with the in-app login taking precedence over a pasted cookie', async () => {
-    const cookie: GeminiCookieCredential = { cookieHeader: '__Secure-1PSID=x', source: 'imported_cookie' }
-    expect(await resolveGeminiAuthSource(() => cookie, async () => 'jar')).toBe('browser_partition')
-    expect(await resolveGeminiAuthSource(() => cookie, async () => null)).toBe('imported_cookie')
-    expect(await resolveGeminiAuthSource(() => null, async () => null)).toBe('none')
-    expect(await resolveGeminiAuthSource(() => cookie)).toBe('imported_cookie')
+    it('resolves the extension as the auth source while its report is fresh', () => {
+      expect(resolveGeminiAuthSource(() => cookie, () => true)).toBe('browser_extension')
+      expect(resolveGeminiAuthSource(() => cookie, () => false)).toBe('imported_cookie')
+      expect(resolveGeminiAuthSource(() => null, () => false)).toBe('none')
+    })
   })
 })

@@ -2,6 +2,8 @@ import { app, session } from 'electron'
 import { APP_AUTHOR, APP_NAME } from '../shared/constants'
 import { IPC_CHANNELS } from '../shared/ipc'
 import { FloatingBarManager } from './floatingBar'
+import { startGeminiBridgeServer, type GeminiBridgeServerHandle } from './geminiBridgeServer'
+import { GEMINI_BRIDGE_PORT } from './providers/geminiBridge'
 import { registerIpcHandlers } from './ipc'
 import { PopoverManager } from './popover'
 import { EnergyCoordinator } from './scheduler'
@@ -46,6 +48,7 @@ if (!gotLock) {
   let tray: TrayManager | null = null
   let floatingBar: FloatingBarManager | null = null
   let coordinator: EnergyCoordinator | null = null
+  let geminiBridgeServer: GeminiBridgeServerHandle | null = null
 
   app.on('second-instance', () => {
     popover?.show()
@@ -117,6 +120,25 @@ if (!gotLock) {
 
     registerIpcHandlers(coordinator, popover, floatingBar)
 
+    // Loopback receiver for the Gemini Chrome extension bridge (127.0.0.1 only)
+    startGeminiBridgeServer({
+      port: GEMINI_BRIDGE_PORT,
+      onReport: (report) => coordinator?.receiveGeminiBridgeReport(report),
+      getPollMinutes: () => coordinator?.getGeminiBridgePollMinutes() ?? 1
+    })
+      .then((handle) => {
+        geminiBridgeServer = handle
+        coordinator?.setGeminiBridgeServerStatus({ port: handle.port, listening: true, error: null })
+      })
+      .catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err)
+        coordinator?.setGeminiBridgeServerStatus({
+          port: GEMINI_BRIDGE_PORT,
+          listening: false,
+          error: message
+        })
+      })
+
     const initial = coordinator.getSnapshot()
     tray.update(initial.traySummary, initial.settings)
     floatingBar.sync(initial)
@@ -132,6 +154,7 @@ if (!gotLock) {
   })
 
   app.on('before-quit', () => {
+    void geminiBridgeServer?.close()
     coordinator?.dispose()
     floatingBar?.destroy()
     tray?.destroy()

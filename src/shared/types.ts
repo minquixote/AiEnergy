@@ -76,6 +76,7 @@ export type ProviderAuthSource =
   | 'imported_session'
   | 'imported_cookie'
   | 'browser_partition'
+  | 'browser_extension'
   | 'none'
 
 export interface ProviderAlertState {
@@ -110,6 +111,16 @@ export interface AppSnapshot {
   appVersion: string
   isPackaged: boolean
   debugLogCount: number
+  geminiBridge: GeminiBridgeStatus
+}
+
+/** Status of the loopback receiver used by the Chrome extension bridge (Gemini). */
+export interface GeminiBridgeStatus {
+  port: number
+  listening: boolean
+  lastReportAt: number | null
+  extensionVersion: string | null
+  error: string | null
 }
 
 export interface RefreshResult {

@@ -172,7 +172,14 @@ function createBrowserFallbackBridge(): AiEnergyApi {
     authSources: { chatgpt: 'none', gemini: 'none', claude: 'none' },
     appVersion: '0.1.0',
     isPackaged: false,
-    debugLogCount: 0
+    debugLogCount: 0,
+    geminiBridge: {
+      port: 47615,
+      listening: false,
+      lastReportAt: null,
+      extensionVersion: null,
+      error: null
+    }
   })
 
   const emit = (): void => {
@@ -271,6 +278,10 @@ function createBrowserFallbackBridge(): AiEnergyApi {
       }
       window.open(urls[providerId], '_blank', 'noopener,noreferrer')
     },
+    openGeminiExtensionFolder: async () => ({
+      ok: false,
+      error: '브라우저 미리보기에서는 폴더를 열 수 없습니다.'
+    }),
     disconnectProvider: async (providerId) => {
       const now = Date.now()
       usages = {

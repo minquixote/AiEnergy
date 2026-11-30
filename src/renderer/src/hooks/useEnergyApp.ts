@@ -21,6 +21,7 @@ export interface UseEnergyAppState {
   importProviderSession: (providerId: ProviderId, rawInput: string) => Promise<ImportSessionResult>
   openExternalProviderPage: (providerId: ProviderId) => Promise<void>
   disconnectProvider: (providerId: ProviderId) => Promise<void>
+  openGeminiExtensionFolder: () => Promise<void>
   getDebugLogs: () => Promise<DebugLogEntry[]>
   clearDebugLogs: () => Promise<DebugLogEntry[]>
   copyDebugLogs: () => Promise<boolean>
@@ -130,6 +131,17 @@ export function useEnergyApp(): UseEnergyAppState {
     [showToast, snapshot?.platform]
   )
 
+  const openGeminiExtensionFolder = useCallback(async () => {
+    const result = await getEnergyBridge().openGeminiExtensionFolder()
+    if (result.ok) {
+      showToast(
+        'Chrome에서 chrome://extensions → 개발자 모드 → [압축해제된 확장 프로그램 로드]로 열린 폴더를 선택해 주세요.'
+      )
+    } else {
+      showToast(`확장 프로그램 폴더를 열지 못했습니다: ${result.error ?? '알 수 없는 오류'}`)
+    }
+  }, [showToast])
+
   const disconnectProvider = useCallback(
     async (providerId: ProviderId) => {
       const next = await getEnergyBridge().disconnectProvider(providerId)
@@ -177,6 +189,7 @@ export function useEnergyApp(): UseEnergyAppState {
     importProviderSession,
     openExternalProviderPage,
     disconnectProvider,
+    openGeminiExtensionFolder,
     getDebugLogs,
     clearDebugLogs,
     copyDebugLogs,

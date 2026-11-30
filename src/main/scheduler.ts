@@ -5,6 +5,7 @@ import type {
   AppSettings,
   AppSnapshot,
   DebugLogEntry,
+  GeminiBridgeStatus,
   ImportSessionResult,
   LoginWindowResult,
   MockScenarioId,
@@ -24,7 +25,12 @@ import { resolveClaudeAuthSource } from './providers/claude'
 import { parseImportedClaudeCookie } from './providers/claudeAuth'
 import { resolveGeminiAuthSource } from './providers/gemini'
 import { parseImportedGeminiCookie } from './providers/geminiAuth'
-import { getGeminiPartitionSessionId } from './providers/geminiPartition'
+import {
+  GEMINI_BRIDGE_PORT,
+  GeminiBridgeStore,
+  getGeminiBridgeMaxAgeMs,
+  type GeminiBridgeReport
+} from './providers/geminiBridge'
 import { clearProviderSession, openProviderLoginWindow } from './providers/loginWindow'
 import { buildMockUsages, nudgeMockUsages } from './providers/mock'
 import { createProviderRegistry, type ProviderRegistry } from './providers/registry'
@@ -64,6 +70,12 @@ export class EnergyCoordinator {
   private readonly listeners = new Set<SnapshotListener>()
   private readonly rateLimitBackoff = new Map<ProviderId, BackoffState>()
   private readonly consecutiveTransientErrors = new Map<ProviderId, number>()
+  private readonly geminiBridge = new GeminiBridgeStore()
+  private geminiBridgeServer: { port: number; listening: boolean; error: string | null } = {
+    port: GEMINI_BRIDGE_PORT,
+    listening: false,
+    error: null
+  }
 
   private usages: Record<ProviderId, ProviderUsage>
   private settings: AppSettings
@@ -84,7 +96,10 @@ export class EnergyCoordinator {
 
   constructor(store: AppStore, options?: { onNotificationClick?: () => void }) {
     this.store = store
-    this.registry = createProviderRegistry(store)
+    this.registry = createProviderRegistry(store, {
+      getLatestReport: () => this.geminiBridge.get(),
+      getMaxAgeMs: () => getGeminiBridgeMaxAgeMs(this.settings.refreshIntervalMinutes)
+    })
     this.notifier = new UsageNotifier(options?.onNotificationClick)
     this.settings = store.getSettings()
     this.alertStates = store.getAlertStates()
@@ -162,7 +177,62 @@ export class EnergyCoordinator {
       authSources: { ...this.authSources },
       appVersion: app.getVersion(),
       isPackaged: app.isPackaged,
-      debugLogCount: this.store.getDebugLogs().length
+      debugLogCount: this.store.getDebugLogs().length,
+      geminiBridge: this.getGeminiBridgeStatus()
+    }
+  }
+
+  private getGeminiBridgeStatus(): GeminiBridgeStatus {
+    const report = this.geminiBridge.get()
+    return {
+      port: this.geminiBridgeServer.port,
+      listening: this.geminiBridgeServer.listening,
+      lastReportAt: report?.receivedAt ?? null,
+      extensionVersion: report?.extensionVersion ?? null,
+      error: this.geminiBridgeServer.error
+    }
+  }
+
+  private hasFreshGeminiBridgeReport(): boolean {
+    const report = this.geminiBridge.get()
+    if (!report) return false
+    return (
+      Date.now() - report.receivedAt <= getGeminiBridgeMaxAgeMs(this.settings.refreshIntervalMinutes)
+    )
+  }
+
+  /** Poll interval handed to the Chrome extension (mirrors the app's auto-refresh interval). */
+  getGeminiBridgePollMinutes(): number {
+    return this.settings.refreshIntervalMinutes
+  }
+
+  setGeminiBridgeServerStatus(status: { port: number; listening: boolean; error: string | null }): void {
+    this.geminiBridgeServer = status
+    this.recordLog({
+      providerId: 'gemini',
+      level: status.listening ? 'info' : 'warn',
+      message: status.listening
+        ? `Chrome 확장 연동 수신 대기 (127.0.0.1:${status.port})`
+        : `Chrome 확장 연동 수신 포트를 열 수 없습니다 (127.0.0.1:${status.port}): ${status.error ?? '알 수 없는 오류'}`
+    })
+    this.emit()
+  }
+
+  /** Called by the loopback bridge server whenever the Chrome extension posts a usage report. */
+  receiveGeminiBridgeReport(report: GeminiBridgeReport): void {
+    const isFirst = this.geminiBridge.get() === null
+    this.geminiBridge.set(report)
+    if (isFirst) {
+      this.recordLog({
+        providerId: 'gemini',
+        level: 'info',
+        message: `Chrome 확장에서 첫 데이터 수신 (ext v${report.extensionVersion ?? '?'}, u/${report.authUser}, HTTP ${report.httpStatus})`
+      })
+    }
+    if (this.settings.dataSourceMode === 'live') {
+      void this.refreshSingleProvider('gemini')
+    } else {
+      void this.syncAuthSources().then(() => this.emit())
     }
   }
 
@@ -320,8 +390,6 @@ export class EnergyCoordinator {
         }
       }
       this.store.saveImportedGeminiCookie(parsed.credential)
-      // An explicitly pasted cookie replaces any earlier in-app Google login
-      await clearProviderSession('gemini').catch(() => undefined)
     } else {
       const parsed = parseImportedClaudeCookie(rawInput)
       if (!parsed.ok || !parsed.credential) {
@@ -373,23 +441,9 @@ export class EnergyCoordinator {
         }
       } else {
         this.rateLimitBackoff.delete(closedId)
-        void this.afterLoginWindowClosed(closedId)
-          .then(() => this.syncAuthSources())
-          .then(() => this.refreshSingleProvider(closedId))
+        void this.syncAuthSources().then(() => this.refreshSingleProvider(closedId))
       }
     })
-  }
-
-  /**
-   * A completed in-app Google login supersedes a previously pasted Gemini cookie, so the
-   * self-maintained partition session is used instead of the short-lived copied one.
-   */
-  private async afterLoginWindowClosed(providerId: ProviderId): Promise<void> {
-    if (providerId !== 'gemini') return
-    const sessionId = await getGeminiPartitionSessionId().catch(() => null)
-    if (sessionId && this.store.getImportedGeminiCookie()) {
-      this.store.clearImportedGeminiCookie()
-    }
   }
 
   async disconnectProvider(providerId: ProviderId): Promise<AppSnapshot> {
@@ -398,6 +452,7 @@ export class EnergyCoordinator {
       this.store.clearImportedChatGptSession()
     } else if (providerId === 'gemini') {
       this.store.clearImportedGeminiCookie()
+      this.geminiBridge.clear()
     } else {
       this.store.clearImportedClaudeCookie()
     }
@@ -443,14 +498,14 @@ export class EnergyCoordinator {
   }
 
   private async syncAuthSources(): Promise<void> {
-    const [chatgpt, claude, gemini] = await Promise.all([
+    const [chatgpt, claude] = await Promise.all([
       resolveChatGptAuthSource(() => this.store.getImportedChatGptSession()),
-      resolveClaudeAuthSource(() => this.store.getImportedClaudeCookie()),
-      resolveGeminiAuthSource(
-        () => this.store.getImportedGeminiCookie(),
-        () => getGeminiPartitionSessionId().catch(() => null)
-      )
+      resolveClaudeAuthSource(() => this.store.getImportedClaudeCookie())
     ])
+    const gemini = resolveGeminiAuthSource(
+      () => this.store.getImportedGeminiCookie(),
+      () => this.hasFreshGeminiBridgeReport()
+    )
     this.authSources = { chatgpt, gemini, claude }
   }
 

@@ -1,4 +1,5 @@
 import { app, clipboard, ipcMain, shell } from 'electron'
+import { prepareGeminiExtensionFolder } from './geminiExtensionFolder'
 import { IPC_CHANNELS } from '../shared/ipc'
 import type { AppSettings, MockScenarioId, ProviderId } from '../shared/types'
 import type { FloatingBarManager } from './floatingBar'
@@ -51,6 +52,16 @@ export function registerIpcHandlers(
     const url = EXTERNAL_PROVIDER_URLS[providerId]
     if (url) {
       await shell.openExternal(url)
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.OPEN_GEMINI_EXTENSION_FOLDER, async () => {
+    try {
+      const folder = prepareGeminiExtensionFolder()
+      const openError = await shell.openPath(folder)
+      return openError ? { ok: false, path: folder, error: openError } : { ok: true, path: folder }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
   })
 

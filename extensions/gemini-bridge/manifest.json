@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "AI Energy Bar — Gemini 사용량 연동",
+  "version": "0.1.5",
+  "description": "Chrome에 로그인된 Gemini 사용량을 이 PC의 AI Energy Bar 앱(127.0.0.1)으로만 전달합니다. 쿠키는 Chrome 밖으로 보내지 않습니다.",
+  "minimum_chrome_version": "116",
+  "permissions": ["alarms", "storage"],
+  "host_permissions": ["https://gemini.google.com/*", "http://127.0.0.1:47615/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AI Energy Bar — Gemini 연동",
+    "default_popup": "popup.html"
+  }
+}

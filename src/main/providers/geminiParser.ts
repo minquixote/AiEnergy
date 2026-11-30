@@ -38,6 +38,25 @@ function toUsedPercent(rawValue: unknown): number | null {
   return Math.max(0, Math.min(100, scaled))
 }
 
+const GRPC_PERMISSION_DENIED = 7
+const GRPC_UNAUTHENTICATED = 16
+
+function hasUsageInfoAuthError(entries: unknown[]): boolean {
+  for (const entry of entries) {
+    if (!isObject(entry) || !Array.isArray(entry['errors'])) continue
+    for (const err of entry['errors']) {
+      if (!isObject(err)) continue
+      const path = Array.isArray(err['path']) ? err['path'] : []
+      if (!path.includes('getUsageInfo')) continue
+      const extensions = isObject(err['extensions']) ? err['extensions'] : null
+      const status = extensions && isObject(extensions['status']) ? extensions['status'] : null
+      const code = status?.['code']
+      if (code === GRPC_PERMISSION_DENIED || code === GRPC_UNAUTHENTICATED) return true
+    }
+  }
+  return false
+}
+
 /**
  * Parses `https://gemini.google.com/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery`
  * (`UsagePageQuery`) response containing `GXU_FIVE_HOURLY` and `GXU_WEEKLY` pools.
@@ -78,6 +97,11 @@ export function parseGeminiGraphqlResponse(rawBodyText: string): GeminiGraphqlPa
   const usageInfo = rpcs && isObject(rpcs['getUsageInfo']) ? rpcs['getUsageInfo'] : null
 
   if (!usageInfo || !Array.isArray(usageInfo['pools'])) {
+    // Signed-out / expired sessions get HTTP 200 with getUsageInfo=null and a GraphQL error
+    // "The caller does not have permission" (gRPC code 7) or UNAUTHENTICATED (16).
+    if (hasUsageInfoAuthError(entries)) {
+      return { kind: 'auth_required' }
+    }
     return { kind: 'invalid' }
   }
 

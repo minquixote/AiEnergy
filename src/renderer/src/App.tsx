@@ -31,6 +31,7 @@ export function App() {
     importProviderSession,
     openExternalProviderPage,
     disconnectProvider,
+    openGeminiExtensionFolder,
     getDebugLogs,
     clearDebugLogs,
     copyDebugLogs,
@@ -160,12 +161,14 @@ export function App() {
           appVersion={snapshot.appVersion}
           isPackaged={snapshot.isPackaged}
           debugLogCount={snapshot.debugLogCount}
+          geminiBridge={snapshot.geminiBridge}
           initialExpandedProvider={expandedProvider}
           onUpdateSettings={(patch) => void updateSettings(patch)}
           onSelectMockScenario={(scenario) => void setMockScenario(scenario)}
           onOpenLogin={(providerId) => void openProviderLogin(providerId)}
           onImportProviderSession={importProviderSession}
           onOpenExternalProviderPage={(providerId) => void openExternalProviderPage(providerId)}
+          onOpenGeminiExtensionFolder={() => void openGeminiExtensionFolder()}
           onDetectCodexCli={() => void refreshNow()}
           onDisconnect={(providerId) => void disconnectProvider(providerId)}
           onOpenDebugLogs={() => setView('debug')}

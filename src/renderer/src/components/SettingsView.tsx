@@ -4,6 +4,7 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
+  FolderOpen,
   KeyRound,
   LogIn,
   LogOut,
@@ -24,6 +25,7 @@ import {
 import type {
   AppSettings,
   DataSourceMode,
+  GeminiBridgeStatus,
   HostPlatform,
   ImportSessionResult,
   MockScenarioId,
@@ -42,12 +44,14 @@ interface SettingsViewProps {
   appVersion: string
   isPackaged: boolean
   debugLogCount: number
+  geminiBridge: GeminiBridgeStatus
   initialExpandedProvider: ProviderId | null
   onUpdateSettings: (patch: Partial<AppSettings>) => void
   onSelectMockScenario: (scenario: MockScenarioId) => void
   onOpenLogin: (providerId: ProviderId) => void
   onImportProviderSession: (providerId: ProviderId, rawInput: string) => Promise<ImportSessionResult>
   onOpenExternalProviderPage: (providerId: ProviderId) => void
+  onOpenGeminiExtensionFolder: () => void
   onDetectCodexCli: () => void
   onDisconnect: (providerId: ProviderId) => void
   onOpenDebugLogs: () => void
@@ -102,9 +106,32 @@ function getAuthSourceLabel(source: ProviderAuthSource, platform: HostPlatform):
       return `브라우저 쿠키 연동됨 (${encLabel})`
     case 'browser_partition':
       return '앱 내 로그인 세션'
+    case 'browser_extension':
+      return 'Chrome 확장 연동됨 (쿠키는 Chrome 안에만 보관)'
     default:
       return '미연결'
   }
+}
+
+function describeGeminiBridge(
+  status: GeminiBridgeStatus,
+  now: number
+): { text: string; color: string } {
+  if (!status.listening) {
+    return status.error
+      ? {
+          text: `수신 포트(127.0.0.1:${status.port})를 열지 못했습니다: ${status.error}`,
+          color: 'var(--energy-low-text)'
+        }
+      : { text: '수신 대기 준비 중…', color: 'var(--text-muted)' }
+  }
+  if (!status.lastReportAt) {
+    return { text: '아직 확장 프로그램에서 받은 데이터가 없습니다.', color: 'var(--text-muted)' }
+  }
+  const minutes = Math.max(0, Math.round((now - status.lastReportAt) / 60_000))
+  const ago = minutes === 0 ? '방금 전' : `${minutes}분 전`
+  const version = status.extensionVersion ? ` · 확장 v${status.extensionVersion}` : ''
+  return { text: `확장 연결됨 · 마지막 수신 ${ago}${version}`, color: 'var(--energy-high-text)' }
 }
 
 function getCompactSubLabel(
@@ -119,6 +146,7 @@ function getCompactSubLabel(
   if (source === 'codex_cli') return 'Codex CLI'
   if (source === 'imported_session') return '세션 연동됨'
   if (source === 'imported_cookie') return '쿠키 연동됨'
+  if (source === 'browser_extension') return 'Chrome 확장 연동됨'
   return '연동됨'
 }
 
@@ -130,12 +158,14 @@ export function SettingsView({
   appVersion,
   isPackaged,
   debugLogCount,
+  geminiBridge,
   initialExpandedProvider,
   onUpdateSettings,
   onSelectMockScenario,
   onOpenLogin,
   onImportProviderSession,
   onOpenExternalProviderPage,
+  onOpenGeminiExtensionFolder,
   onDetectCodexCli,
   onDisconnect,
   onOpenDebugLogs,
@@ -513,32 +543,47 @@ export function SettingsView({
                         <div className="text-[11px] font-semibold">
                           Gemini AI Pro / Ultra 웹 사용량 연결
                         </div>
+
+                        <div className="text-[10.5px] font-semibold">Chrome 확장 연동 (권장)</div>
+                        <p
+                          className="text-[10px] leading-snug"
+                          style={{ color: describeGeminiBridge(geminiBridge, Date.now()).color }}
+                        >
+                          {describeGeminiBridge(geminiBridge, Date.now()).text}
+                        </p>
                         <button
-                          id="btn-login-gemini"
+                          id="btn-open-gemini-extension-folder"
                           type="button"
-                          onClick={() => onOpenLogin('gemini')}
+                          onClick={onOpenGeminiExtensionFolder}
                           className="flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
                           style={{
                             backgroundColor: 'var(--text-primary)',
                             color: 'var(--surface-shell)'
                           }}
                         >
-                          <LogIn className="h-3 w-3 shrink-0" />
-                          앱에서 Google 로그인 (권장)
+                          <FolderOpen className="h-3 w-3 shrink-0" />
+                          1. 확장 프로그램 폴더 열기
                         </button>
                         <p
                           className="text-[10px] leading-relaxed"
                           style={{ color: 'var(--text-secondary)' }}
                         >
-                          앱 전용 창에서 Google에 로그인한 뒤 창을 닫으면, 앱이 로그인 세션을 직접
-                          유지해 자주 끊기지 않습니다. Google이 이 창의 로그인을 막으면(“안전하지 않은
-                          브라우저”) 아래 쿠키 붙여넣기 방식을 사용해 주세요.
+                          2. Chrome 주소창에 <code className="font-mono">chrome://extensions</code>{' '}
+                          입력 → 오른쪽 위 <strong>개발자 모드</strong> 켜기 →{' '}
+                          <strong>압축해제된 확장 프로그램 로드</strong> → 방금 열린 폴더 선택
+                          <br />
+                          3. Chrome에서 gemini.google.com에 로그인된 상태로 두면, Chrome이 켜져 있는
+                          동안 사용량이 자동으로 들어옵니다. 쿠키는 Chrome 밖으로 나가지 않습니다.
+                          <br />
+                          (앱 업데이트 후에는 1번을 다시 누르고 chrome://extensions에서 확장의 새로고침
+                          버튼을 눌러 주세요.)
                         </p>
+
                         <div
                           className="pt-1 text-[10.5px] font-semibold"
                           style={{ color: 'var(--text-secondary)' }}
                         >
-                          또는 브라우저 쿠키 붙여넣기
+                          또는 브라우저 쿠키 붙여넣기 (Chrome에서 복사한 쿠키는 빨리 만료됨)
                         </div>
                         <button
                           id="btn-open-external-gemini"
@@ -582,7 +627,7 @@ export function SettingsView({
                         >
                           ※ Windows Chrome/Edge에서 복사한 쿠키는 기기 바인딩(DBSC) 때문에 앱에서
                           갱신할 수 없어 빨리 만료됩니다. 가능하면 위의{' '}
-                          <strong>앱에서 Google 로그인</strong>을 사용해 주세요.
+                          <strong>Chrome 확장 연동</strong>을 사용해 주세요.
                         </p>
 
                         <textarea

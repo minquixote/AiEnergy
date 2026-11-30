@@ -1,14 +1,18 @@
 import type { ProviderAuthSource, ProviderUsage } from '../../shared/types'
 import { delay, runSingleFlightCollection, type ProviderAdapter, type ProviderCollectResult } from './base'
-import { mergeSetCookieHeaders, parseCookieHeaderPairs, parseSetCookieNameValue } from './cookieMerge'
+import { mergeSetCookieHeaders, parseCookieHeaderPairs } from './cookieMerge'
 import type { GeminiCookieCredential } from './geminiAuth'
-import { buildGeminiProviderUsage, parseGeminiGraphqlResponse } from './geminiParser'
+import type { GeminiBridgeReport } from './geminiBridge'
+import {
+  buildGeminiProviderUsage,
+  parseGeminiGraphqlResponse,
+  type GeminiGraphqlParseOutcome
+} from './geminiParser'
 import {
   formatNetworkError,
   getHeaderValue,
   getSetCookieHeaders,
   netHttpRequest,
-  type NetHttpRequestOptions,
   type NetHttpResponse,
   type NetHttpTransport
 } from './netHttp'
@@ -33,9 +37,7 @@ export const GEMINI_MIN_ROTATE_GAP_MS = 60_000
 
 const GEMINI_COOKIE_RECOVERY_HINT =
   ' Windows Chrome/Edge에서 복사한 Google 쿠키는 기기 바인딩(DBSC) 때문에 앱에서 갱신할 수 없어 빨리 만료됩니다. ' +
-  '설정의 [앱에서 Google 로그인]으로 연결하면 앱이 세션을 직접 유지합니다.'
-const GEMINI_PARTITION_RECOVERY_HINT =
-  ' 설정에서 [앱에서 Google 로그인]을 눌러 다시 로그인해 주세요.'
+  '설정의 Gemini [Chrome 확장 연동]을 사용하면 Chrome이 세션을 직접 유지합니다.'
 
 function getPrimarySessionId(cookieHeader: string): string | null {
   for (const [name, value] of parseCookieHeaderPairs(cookieHeader)) {
@@ -116,44 +118,111 @@ function formatRedirectHost(response: NetHttpResponse): string {
   }
 }
 
-/**
- * Access to the in-app Google login made in the `persist:gemini` partition (login window).
- * Cookies live in Chromium's own jar, so rotation `Set-Cookie`s are stored natively.
- */
-export interface GeminiPartitionAccess {
-  /** `__Secure-1PSID` currently stored in the partition, or null when not signed in. */
-  getSessionId: () => Promise<string | null>
-  /** Transport whose requests send/store cookies through the partition's session. */
-  transport: NetHttpTransport
+/** Read access to the latest report posted by the Chrome extension bridge. */
+export interface GeminiBridgeSource {
+  getLatestReport: () => GeminiBridgeReport | null
+  /** Reports older than this are ignored (Chrome closed / extension disabled). */
+  getMaxAgeMs: () => number
 }
 
-export async function resolveGeminiAuthSource(
+export function resolveGeminiAuthSource(
   getImportedCookie: () => GeminiCookieCredential | null,
-  getPartitionSessionId?: () => Promise<string | null>
-): Promise<ProviderAuthSource> {
-  if (getPartitionSessionId && (await getPartitionSessionId())) return 'browser_partition'
+  hasFreshBridgeReport?: () => boolean
+): ProviderAuthSource {
+  if (hasFreshBridgeReport?.()) return 'browser_extension'
   return getImportedCookie() ? 'imported_cookie' : 'none'
 }
 
-type GeminiAccessKind = 'browser_partition' | 'imported_cookie'
-
-interface GeminiSessionAccess {
-  kind: GeminiAccessKind
-  sessionKey: string | null
-  authUserIndex?: number
-  /** Sends a request with this session's cookies; returns cookie names the response changed. */
-  send: (
-    req: Omit<NetHttpRequestOptions, 'session'>
-  ) => Promise<{ response: NetHttpResponse; updatedNames: string[] }>
+interface GeminiResultContext {
+  authFailureMessage: string
+  sessionExpiredMessage: string
+  /** Appended to diagnostics, e.g. "cookie, u/0, rotate=401" */
+  diagnosticLabel: string
+  redirectHost?: string
+  successSuffix?: string
 }
 
-function listSetCookieNames(response: NetHttpResponse): string[] {
-  const names: string[] = []
-  for (const line of getSetCookieHeaders(response.headers)) {
-    const parsed = parseSetCookieNameValue(line)
-    if (parsed && !parsed.expired && !names.includes(parsed.name)) names.push(parsed.name)
+/** Maps an HTTP status + GraphQL body to a collect result (shared by cookie and extension paths). */
+function buildGeminiResult(
+  status: number,
+  body: string,
+  parsedOutcome: GeminiGraphqlParseOutcome | null,
+  ctx: GeminiResultContext
+): ProviderCollectResult {
+  // Redirects (3xx -> accounts.google.com) or 401/403 mean an expired/invalid Google session
+  if (isHttpAuthFailure(status)) {
+    return makeAuthRequiredResult(
+      ctx.authFailureMessage,
+      status,
+      `Gemini 인증 실패 (HTTP ${status}, ${ctx.diagnosticLabel}${ctx.redirectHost ?? ''})`
+    )
   }
-  return names
+
+  if (status === 429) {
+    return makeErrorResult(
+      'Gemini 요청 제한(429)이 감지되었습니다. 잠시 후 자동으로 다시 시도합니다.',
+      { httpStatus: 429, rateLimited: true }
+    )
+  }
+
+  if (status >= 500) {
+    return makeErrorResult(`Gemini 서버가 일시적으로 응답하지 않습니다 (HTTP ${status}).`, {
+      httpStatus: status
+    })
+  }
+
+  if (status < 200 || status >= 300) {
+    return makeErrorResult(`Gemini 사용량 조회 실패 (HTTP ${status}).`, { httpStatus: status })
+  }
+
+  const outcome = parsedOutcome ?? parseGeminiGraphqlResponse(body)
+
+  if (outcome.kind === 'auth_required') {
+    return makeAuthRequiredResult(
+      ctx.sessionExpiredMessage,
+      status,
+      `Gemini 세션 만료 또는 권한 없음 (viewer=null 또는 getUsageInfo 권한 오류, ${ctx.diagnosticLabel})`
+    )
+  }
+
+  if (outcome.kind === 'no_windows') {
+    return makeErrorResult(
+      '이 Google 계정에서 표시할 Gemini 사용량 한도 구간을 찾지 못했습니다. (AI Pro/Ultra 구독 계정인지 확인해 주세요.)',
+      { httpStatus: status }
+    )
+  }
+
+  if (outcome.kind === 'invalid') {
+    return makeErrorResult('Gemini 사용량 응답 형식이 변경되었거나 해석에 실패했습니다.', {
+      httpStatus: status
+    })
+  }
+
+  return {
+    usage: buildGeminiProviderUsage(outcome.parsed),
+    strategy: 'session_fetch',
+    httpStatus: status,
+    diagnostic: `Gemini GraphQL 조회 완료 (${outcome.parsed.subscriptionTier ?? 'unknown'}, ${ctx.diagnosticLabel})${ctx.successSuffix ?? ''}`
+  }
+}
+
+/** Converts a report from the Chrome extension bridge into a collect result. */
+export function buildGeminiResultFromBridgeReport(report: GeminiBridgeReport): ProviderCollectResult {
+  const label = `chrome_ext, u/${report.authUser}${report.extensionVersion ? `, ext v${report.extensionVersion}` : ''}`
+  if (report.error || report.httpStatus === 0) {
+    const reason = report.error ?? '네트워크 오류'
+    return makeErrorResult(`Chrome 확장이 Gemini 사용량을 가져오지 못했습니다: ${reason}`, {
+      diagnostic: `Gemini 확장 조회 실패 (${label}): ${reason}`
+    })
+  }
+  const result = buildGeminiResult(report.httpStatus, report.body, null, {
+    authFailureMessage:
+      'Chrome에서 Gemini에 로그인되어 있지 않거나 세션이 만료되었습니다. Chrome에서 gemini.google.com을 열어 로그인 상태를 확인해 주세요. (다른 Google 계정이면 확장 아이콘에서 계정 번호를 선택)',
+    sessionExpiredMessage:
+      'Chrome에서 Gemini 사용량을 볼 권한이 없습니다. Chrome에서 gemini.google.com에 AI Pro/Ultra 계정으로 로그인되어 있는지 확인해 주세요. (여러 계정이면 확장 아이콘에서 계정 번호를 선택)',
+    diagnosticLabel: label
+  })
+  return { ...result, strategy: 'browser_extension' }
 }
 
 export function createGeminiAdapter(
@@ -161,74 +230,55 @@ export function createGeminiAdapter(
   saveImportedCookie?: (credential: GeminiCookieCredential) => void,
   transport: NetHttpTransport = netHttpRequest,
   now: () => number = Date.now,
-  partition?: GeminiPartitionAccess
+  bridge?: GeminiBridgeSource
 ): ProviderAdapter {
-  // Rotation bookkeeping, reset whenever the session identity (source + __Secure-1PSID) changes
-  const rotationState: { key: string | null; scheduleBaseAt: number; lastAttemptAt: number } = {
-    key: null,
+  // Per-session rotation bookkeeping (reset whenever a different __Secure-1PSID is imported)
+  const rotationState: { psid: string | null; scheduleBaseAt: number; lastAttemptAt: number } = {
+    psid: null,
     scheduleBaseAt: 0,
     lastAttemptAt: 0
   }
 
-  const makeImportedAccess = (initial: GeminiCookieCredential): GeminiSessionAccess => {
-    let current = initial
-    return {
-      kind: 'imported_cookie',
-      sessionKey: getPrimarySessionId(initial.cookieHeader),
-      authUserIndex: initial.authUserIndex,
-      send: async (req) => {
-        const response = await transport({
-          ...req,
-          headers: { ...req.headers, Cookie: current.cookieHeader }
-        })
-        const merged = mergeSetCookieHeaders(
-          current.cookieHeader,
-          getSetCookieHeaders(response.headers)
-        )
-        if (merged.updatedNames.length > 0) {
-          current = { ...current, cookieHeader: merged.cookieHeader }
-          saveImportedCookie?.(current)
-        }
-        return { response, updatedNames: merged.updatedNames }
-      }
+  const persistMergedCookies = (
+    cred: GeminiCookieCredential,
+    response: NetHttpResponse
+  ): { cred: GeminiCookieCredential; updatedNames: string[] } => {
+    const merged = mergeSetCookieHeaders(cred.cookieHeader, getSetCookieHeaders(response.headers))
+    if (merged.updatedNames.length === 0) {
+      return { cred, updatedNames: [] }
     }
+    const updatedCred: GeminiCookieCredential = {
+      ...cred,
+      cookieHeader: merged.cookieHeader
+    }
+    saveImportedCookie?.(updatedCred)
+    return { cred: updatedCred, updatedNames: merged.updatedNames }
   }
 
-  const makePartitionAccess = (
-    access: GeminiPartitionAccess,
-    sessionId: string
-  ): GeminiSessionAccess => ({
-    kind: 'browser_partition',
-    sessionKey: sessionId,
-    send: async (req) => {
-      const response = await access.transport(req)
-      return { response, updatedNames: listSetCookieNames(response) }
-    }
-  })
-
-  const executeUsageQuery = async (access: GeminiSessionAccess): Promise<NetHttpResponse> => {
-    const refererUrl = access.authUserIndex
-      ? `https://gemini.google.com/u/${access.authUserIndex}/usage`
+  const executeUsageQuery = async (cred: GeminiCookieCredential): Promise<NetHttpResponse> => {
+    const refererUrl = cred.authUserIndex
+      ? `https://gemini.google.com/u/${cred.authUserIndex}/usage`
       : 'https://gemini.google.com/usage'
 
     const requestOptions = {
-      url: buildGeminiUsageGraphqlUrl(access.authUserIndex),
+      url: buildGeminiUsageGraphqlUrl(cred.authUserIndex),
       method: 'GET' as const,
       redirect: 'manual' as const,
       headers: {
         Accept: 'application/json',
-        Referer: refererUrl
+        Referer: refererUrl,
+        Cookie: cred.cookieHeader
       },
       timeoutMs: 12_000
     }
 
     try {
-      return (await access.send(requestOptions)).response
+      return await transport(requestOptions)
     } catch (firstErr) {
       // Retry once after a brief pause for transient Windows socket / DNS blips
       await delay(300)
       try {
-        return (await access.send(requestOptions)).response
+        return await transport(requestOptions)
       } catch {
         throw firstErr
       }
@@ -236,29 +286,39 @@ export function createGeminiAdapter(
   }
 
   /**
-   * Renews Google's short-lived `__Secure-1PSIDTS` / `__Secure-3PSIDTS` cookies via
-   * `accounts.google.com/RotateCookies` so sessions self-heal instead of expiring.
+   * Attempts to renew Google's short-lived `__Secure-1PSIDTS` / `__Secure-3PSIDTS` cookies
+   * via `accounts.google.com/RotateCookies` so imported sessions self-heal instead of expiring.
    */
   const tryRotateGoogleCookies = async (
-    access: GeminiSessionAccess
-  ): Promise<{ rotated: boolean; updatedNames: string[]; status?: number }> => {
+    cred: GeminiCookieCredential
+  ): Promise<{ rotated: boolean; cred: GeminiCookieCredential; updatedNames: string[]; status?: number }> => {
     try {
-      const { response, updatedNames } = await access.send({
+      const rotateRes = await transport({
         url: GOOGLE_ROTATE_COOKIES_URL,
         method: 'POST',
         redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
           Origin: 'https://gemini.google.com',
-          Referer: 'https://gemini.google.com/'
+          Referer: 'https://gemini.google.com/',
+          Cookie: cred.cookieHeader
         },
         body: GOOGLE_ROTATE_COOKIES_BODY,
         timeoutMs: 10_000
       })
-      const ok = response.status >= 200 && response.status < 300
-      return { rotated: ok && updatedNames.length > 0, updatedNames, status: response.status }
+
+      if (rotateRes.status >= 200 && rotateRes.status < 300) {
+        const merged = persistMergedCookies(cred, rotateRes)
+        return {
+          rotated: merged.updatedNames.length > 0,
+          cred: merged.cred,
+          updatedNames: merged.updatedNames,
+          status: rotateRes.status
+        }
+      }
+      return { rotated: false, cred, updatedNames: [], status: rotateRes.status }
     } catch {
-      return { rotated: false, updatedNames: [] }
+      return { rotated: false, cred, updatedNames: [] }
     }
   }
 
@@ -267,49 +327,47 @@ export function createGeminiAdapter(
 
     collect(): Promise<ProviderCollectResult> {
       return runSingleFlightCollection('gemini', async () => {
-        let access: GeminiSessionAccess | null = null
-        try {
-          const partitionSessionId = partition ? await partition.getSessionId() : null
-          if (partition && partitionSessionId) {
-            access = makePartitionAccess(partition, partitionSessionId)
+        // Tier 1: Chrome extension bridge (Chrome keeps the device-bound session alive itself)
+        const bridgeReport = bridge?.getLatestReport() ?? null
+        const bridgeAgeMs = bridgeReport ? now() - bridgeReport.receivedAt : Infinity
+        if (bridgeReport && bridge && bridgeAgeMs <= bridge.getMaxAgeMs()) {
+          return buildGeminiResultFromBridgeReport(bridgeReport)
+        }
+
+        // Tier 2: Cookie pasted from the browser
+        let activeCred = getImportedCookie()
+        if (!activeCred) {
+          if (bridgeReport) {
+            const minutes = Math.max(1, Math.round(bridgeAgeMs / 60_000))
+            return makeErrorResult(
+              `Chrome 확장에서 ${minutes}분째 Gemini 사용량이 오지 않습니다. Chrome이 실행 중인지, 확장 프로그램이 켜져 있는지 확인해 주세요.`,
+              { diagnostic: `Gemini 확장 수신 지연 (${minutes}분 전 마지막 수신)` }
+            )
           }
-        } catch {
-          // Fall through to the imported cookie when the partition cannot be read
-        }
-        if (!access) {
-          const imported = getImportedCookie()
-          if (imported) access = makeImportedAccess(imported)
-        }
-        if (!access) {
           return makeAuthRequiredResult(
-            'Gemini 연결이 필요합니다. 설정에서 [앱에서 Google 로그인]을 진행하거나 브라우저 쿠키(Copy as cURL)를 붙여넣어 주세요.'
+            'Gemini 연결이 필요합니다. 설정에서 [Chrome 확장 연동]을 설정하거나 브라우저 쿠키(Copy as cURL)를 붙여넣어 주세요.'
           )
         }
 
-        const isPartition = access.kind === 'browser_partition'
-        const sourceLabel = isPartition ? 'app_login' : 'cookie'
-        const recoveryHint = isPartition
-          ? GEMINI_PARTITION_RECOVERY_HINT
-          : GEMINI_COOKIE_RECOVERY_HINT
-
         try {
-          const authUserLabel = access.authUserIndex ? `u/${access.authUserIndex}` : 'u/0'
+          const authUserLabel = activeCred.authUserIndex ? `u/${activeCred.authUserIndex}` : 'u/0'
 
-          const rotatedNames: string[] = []
+          let rotatedNames: string[] = []
           let rotateNote = ''
 
-          const identity = `${access.kind}:${access.sessionKey ?? ''}`
-          if (identity !== rotationState.key) {
-            // New session: its 1PSIDTS was just issued, so schedule from now
-            rotationState.key = identity
+          const psid = getPrimarySessionId(activeCred.cookieHeader)
+          if (psid !== rotationState.psid) {
+            // Newly imported session: its 1PSIDTS was just issued, so schedule from now
+            rotationState.psid = psid
             rotationState.scheduleBaseAt = now()
             rotationState.lastAttemptAt = 0
           }
 
           const attemptRotation = async (): Promise<boolean> => {
             rotationState.lastAttemptAt = now()
-            const rotation = await tryRotateGoogleCookies(access!)
+            const rotation = await tryRotateGoogleCookies(activeCred!)
             if (rotation.rotated) {
+              activeCred = rotation.cred
               rotationState.scheduleBaseAt = now()
               for (const name of rotation.updatedNames) {
                 if (!rotatedNames.includes(name)) rotatedNames.push(name)
@@ -317,10 +375,7 @@ export function createGeminiAdapter(
               rotateNote = ''
               return true
             }
-            rotateNote =
-              rotation.status !== undefined
-                ? `, rotate=${rotation.status}`
-                : ', rotate=network_error'
+            rotateNote = rotation.status !== undefined ? `, rotate=${rotation.status}` : ', rotate=network_error'
             return false
           }
 
@@ -329,7 +384,8 @@ export function createGeminiAdapter(
             await attemptRotation()
           }
 
-          let response = await executeUsageQuery(access)
+          let response = await executeUsageQuery(activeCred)
+          activeCred = persistMergedCookies(activeCred, response).cred
 
           let parsedOutcome =
             response.status >= 200 && response.status < 300
@@ -339,12 +395,10 @@ export function createGeminiAdapter(
           const needsCookieRescue =
             isHttpAuthFailure(response.status) || parsedOutcome?.kind === 'auth_required'
 
-          if (
-            needsCookieRescue &&
-            now() - rotationState.lastAttemptAt >= GEMINI_MIN_ROTATE_GAP_MS
-          ) {
+          if (needsCookieRescue && now() - rotationState.lastAttemptAt >= GEMINI_MIN_ROTATE_GAP_MS) {
             if (await attemptRotation()) {
-              response = await executeUsageQuery(access)
+              response = await executeUsageQuery(activeCred)
+              activeCred = persistMergedCookies(activeCred, response).cred
               parsedOutcome =
                 response.status >= 200 && response.status < 300
                   ? parseGeminiGraphqlResponse(response.body)
@@ -352,71 +406,20 @@ export function createGeminiAdapter(
             }
           }
 
-          // Redirects (3xx -> accounts.google.com) or 401/403 mean expired/invalid Google cookies
-          if (isHttpAuthFailure(response.status)) {
-            const redirectHost = formatRedirectHost(response)
-            return makeAuthRequiredResult(
-              (isPartition
-                ? '앱 내 Google 로그인 세션이 만료되었습니다.'
-                : 'Gemini 브라우저 쿠키가 만료되었거나 유효하지 않습니다.') + recoveryHint,
-              response.status,
-              `Gemini 인증 실패 (HTTP ${response.status}, ${sourceLabel}, ${authUserLabel}${redirectHost}${rotateNote})`
-            )
-          }
-
-          if (response.status === 429) {
-            return makeErrorResult(
-              'Gemini 요청 제한(429)이 감지되었습니다. 잠시 후 자동으로 다시 시도합니다.',
-              { httpStatus: 429, rateLimited: true }
-            )
-          }
-
-          if (response.status >= 500) {
-            return makeErrorResult(
-              `Gemini 서버가 일시적으로 응답하지 않습니다 (HTTP ${response.status}).`,
-              { httpStatus: response.status }
-            )
-          }
-
-          if (response.status < 200 || response.status >= 300) {
-            return makeErrorResult(`Gemini 사용량 조회 실패 (HTTP ${response.status}).`, {
-              httpStatus: response.status
-            })
-          }
-
-          const outcome = parsedOutcome ?? parseGeminiGraphqlResponse(response.body)
-
-          if (outcome.kind === 'auth_required') {
-            return makeAuthRequiredResult(
-              'Gemini 로그인 세션이 만료되었습니다.' + recoveryHint,
-              response.status,
-              `Gemini 세션 만료 (viewer=null, ${sourceLabel}, ${authUserLabel}${rotateNote})`
-            )
-          }
-
-          if (outcome.kind === 'no_windows') {
-            return makeErrorResult(
-              '이 Google 계정에서 표시할 Gemini 사용량 한도 구간을 찾지 못했습니다. (AI Pro/Ultra 구독 계정인지 확인해 주세요.)',
-              { httpStatus: response.status }
-            )
-          }
-
-          if (outcome.kind === 'invalid') {
-            return makeErrorResult(
-              'Gemini 사용량 응답 형식이 변경되었거나 해석에 실패했습니다.',
-              { httpStatus: response.status }
-            )
-          }
-
           const rotationSuffix =
             rotatedNames.length > 0 ? ` · 쿠키 자동 갱신(${rotatedNames.join(', ')})` : ''
 
-          return {
-            usage: buildGeminiProviderUsage(outcome.parsed),
-            strategy: 'session_fetch',
-            httpStatus: response.status,
-            diagnostic: `Gemini GraphQL 직접 조회 완료 (${outcome.parsed.subscriptionTier ?? 'unknown'}, ${sourceLabel})${rotationSuffix}`
-          }
+          return buildGeminiResult(response.status, response.body, parsedOutcome, {
+            authFailureMessage:
+              'Gemini 브라우저 쿠키가 만료되었거나 유효하지 않습니다. 설정에서 gemini.google.com/usage 쿠키를 다시 붙여넣어 주세요.' +
+              GEMINI_COOKIE_RECOVERY_HINT,
+            sessionExpiredMessage:
+              'Gemini 로그인 세션이 만료되었습니다. 설정에서 쿠키를 다시 복사해 붙여넣어 주세요.' +
+              GEMINI_COOKIE_RECOVERY_HINT,
+            diagnosticLabel: `cookie, ${authUserLabel}${rotateNote}`,
+            redirectHost: isHttpAuthFailure(response.status) ? formatRedirectHost(response) : '',
+            successSuffix: rotationSuffix
+          })
         } catch (err) {
           const msg = formatNetworkError(err)
           return makeErrorResult(`Gemini 조회 중 네트워크 오류: ${msg}`, { diagnostic: msg })

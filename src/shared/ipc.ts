@@ -18,6 +18,7 @@ export const IPC_CHANNELS = {
   IMPORT_PROVIDER_SESSION: 'ai-energy:import-provider-session',
   OPEN_EXTERNAL_PROVIDER_PAGE: 'ai-energy:open-external-provider-page',
   DISCONNECT_PROVIDER: 'ai-energy:disconnect-provider',
+  OPEN_GEMINI_EXTENSION_FOLDER: 'ai-energy:open-gemini-extension-folder',
   GET_DEBUG_LOGS: 'ai-energy:get-debug-logs',
   CLEAR_DEBUG_LOGS: 'ai-energy:clear-debug-logs',
   COPY_DEBUG_LOGS: 'ai-energy:copy-debug-logs',
@@ -32,6 +33,12 @@ export const IPC_CHANNELS = {
 
 export type RendererWindowMode = 'popover' | 'floating-bar'
 
+export interface OpenFolderResult {
+  ok: boolean
+  path?: string
+  error?: string
+}
+
 export interface AiEnergyApi {
   windowMode: RendererWindowMode
   getSnapshot: () => Promise<AppSnapshot>
@@ -42,6 +49,7 @@ export interface AiEnergyApi {
   importProviderSession: (providerId: ProviderId, rawInput: string) => Promise<ImportSessionResult>
   openExternalProviderPage: (providerId: ProviderId) => Promise<void>
   disconnectProvider: (providerId: ProviderId) => Promise<AppSnapshot>
+  openGeminiExtensionFolder: () => Promise<OpenFolderResult>
   getDebugLogs: () => Promise<DebugLogEntry[]>
   clearDebugLogs: () => Promise<DebugLogEntry[]>
   copyDebugLogs: () => Promise<boolean>

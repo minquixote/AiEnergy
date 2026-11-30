@@ -3,8 +3,7 @@ import type { AppStore } from '../store'
 import type { ProviderAdapter } from './base'
 import { createChatGptAdapter } from './chatgpt'
 import { createClaudeAdapter } from './claude'
-import { createGeminiAdapter } from './gemini'
-import { createGeminiPartitionAccess } from './geminiPartition'
+import { createGeminiAdapter, type GeminiBridgeSource } from './gemini'
 import { netHttpRequest } from './netHttp'
 
 export interface ProviderRegistry {
@@ -12,7 +11,10 @@ export interface ProviderRegistry {
   isSupported(id: ProviderId): boolean
 }
 
-export function createProviderRegistry(store: AppStore): ProviderRegistry {
+export function createProviderRegistry(
+  store: AppStore,
+  geminiBridge?: GeminiBridgeSource
+): ProviderRegistry {
   const adapters: Record<ProviderId, ProviderAdapter> = {
     chatgpt: createChatGptAdapter(() => store.getImportedChatGptSession()),
     gemini: createGeminiAdapter(
@@ -20,7 +22,7 @@ export function createProviderRegistry(store: AppStore): ProviderRegistry {
       (cred) => store.saveImportedGeminiCookie(cred),
       netHttpRequest,
       Date.now,
-      createGeminiPartitionAccess()
+      geminiBridge
     ),
     claude: createClaudeAdapter(() => store.getImportedClaudeCookie())
   }

@@ -7,6 +7,7 @@ export type CollectionStrategy =
   | 'session_fetch'
   | 'dom_fallback'
   | 'auth_check'
+  | 'browser_extension'
   | 'unimplemented'
 
 export interface ProviderCollectResult {

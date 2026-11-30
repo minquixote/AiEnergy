@@ -18,9 +18,11 @@ npm run dev
    - Mac에 Codex CLI(`~/.codex/auth.json`)가 로그인되어 있으면 자동 연동됩니다.
    - 또는 **ChatGPT 카드 클릭 → `[1. 기본 브라우저에서 세션 열기]` → 전체 복사(`Cmd+A`, `Cmd+C`) → 붙여넣기(`Cmd+V`) → `[세션 연결]`** (로컬 키체인 암호화 저장).
 2. **Google Gemini (AI Pro / Ultra)**
-   - **권장: Gemini 카드 클릭 → `[앱에서 Google 로그인]`** → 열린 창에서 Google 로그인 후 창을 닫으면 연결됩니다. 앱이 로그인 세션(`persist:gemini`)을 직접 유지합니다.
-   - 대안(쿠키 붙여넣기): `[1. Gemini 사용량 페이지 열기]` → 브라우저 개발자 도구(`⌥⌘I`) → **Network** 탭 → 새로고침(`⌘R`) → `executeQuery` 요청 우클릭 → **Copy → Copy as cURL** (또는 Cookie 헤더 복사) → 붙여넣기 → **`[Gemini 연결]`**.
-   - Windows Chrome(146+)은 Google 로그인 쿠키를 기기(TPM)에 묶는 DBSC를 사용하므로, Chrome에서 복사한 쿠키는 앱에서 갱신되지 않아 짧은 시간 안에 만료됩니다. 이 경우 앱 내 로그인을 사용하세요.
+   - **권장: Chrome 확장 연동** — Gemini 카드 클릭 → **`[1. 확장 프로그램 폴더 열기]`** → Chrome `chrome://extensions` → **개발자 모드** 켜기 → **압축해제된 확장 프로그램 로드** → 열린 폴더 선택.
+     - 확장이 Chrome 안에서 Gemini 사용량을 조회해 이 PC의 앱(`127.0.0.1:47615`)으로만 전달합니다. 쿠키는 Chrome 밖으로 나가지 않으며, 로그인 세션 유지는 Chrome이 직접 합니다. Chrome이 켜져 있어야 갱신됩니다.
+     - 여러 Google 계정을 쓰면 확장 아이콘에서 계정 번호(`gemini.google.com/u/N`)를 선택합니다. 앱 업데이트 후에는 폴더 열기를 다시 누르고 확장을 새로고침합니다.
+   - 대안(쿠키 붙여넣기): `[Gemini 사용량 페이지 열기]` → 개발자 도구(`⌥⌘I`) → **Network** 탭 → 새로고침(`⌘R`) → `executeQuery` 요청 우클릭 → **Copy → Copy as cURL** → 붙여넣기 → **`[Gemini 연결]`**.
+     - Windows Chrome(146+)은 Google 로그인 쿠키를 기기(TPM)에 묶는 DBSC를 사용하므로, Chrome에서 복사한 쿠키는 앱에서 갱신되지 않아 짧은 시간 안에 만료됩니다. Google은 앱 내장 브라우저 로그인도 차단하므로, Chrome 사용자는 확장 연동을 권장합니다.
 3. **Claude (Pro / Max)**
    - **Claude 카드 클릭** 후 `sessionKey` / `Copy as cURL` 붙여넣기 또는 앱 내 이메일 로그인 창으로 연결할 수 있으며, 미구독 시 설정에서 숨길 수 있습니다.
 4. **OS 데스크톱 알림 & 로그인 시 자동 실행**

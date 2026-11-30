@@ -7,12 +7,6 @@ export interface NetHttpRequestOptions {
   body?: string
   timeoutMs?: number
   redirect?: 'manual' | 'follow'
-  /**
-   * Electron `Session` (e.g. `session.fromPartition('persist:gemini')`). When set, cookies are
-   * sent from that session's jar and `Set-Cookie` responses are stored back into it, so
-   * Chromium manages cookie rotation natively. Ignored outside Electron.
-   */
-  session?: unknown
 }
 
 export interface NetHttpResponse {
@@ -30,8 +24,6 @@ interface ElectronNetLike {
     url?: string
     redirect?: 'follow' | 'error' | 'manual'
     credentials?: 'include' | 'omit' | 'same-origin'
-    session?: unknown
-    useSessionCookies?: boolean
   }) => ClientRequest
 }
 
@@ -182,22 +174,12 @@ export async function netHttpRequest(options: NetHttpRequestOptions): Promise<Ne
     }
 
     try {
-      req = electronNet.request(
-        options.session
-          ? {
-              method: options.method ?? 'GET',
-              url: options.url,
-              redirect: redirectMode,
-              session: options.session,
-              useSessionCookies: true
-            }
-          : {
-              method: options.method ?? 'GET',
-              url: options.url,
-              redirect: redirectMode,
-              credentials: 'omit'
-            }
-      )
+      req = electronNet.request({
+        method: options.method ?? 'GET',
+        url: options.url,
+        redirect: redirectMode,
+        credentials: 'omit'
+      })
     } catch (err) {
       reject(err instanceof Error ? err : new Error(String(err)))
       return
