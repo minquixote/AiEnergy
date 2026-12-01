@@ -54,23 +54,26 @@ describe('tray summary computation', () => {
     const allEnabled = computeTraySummary(usages, {
       chatgpt: true,
       gemini: true,
-      claude: true
+      claude: true,
+      antigravity: true
     })
     expect(allEnabled.lowestProviderId).toBe('claude')
     expect(allEnabled.lowestRemainingPct).toBe(14)
     expect(allEnabled.level).toBe('low')
-    expect(allEnabled.connectedCount).toBe(3)
+    expect(allEnabled.connectedCount).toBe(4)
     expect(allEnabled.items.map((item) => [item.id, item.remainingPct])).toEqual([
       ['chatgpt', 72],
       ['gemini', 38],
-      ['claude', 14]
+      ['claude', 14],
+      ['antigravity', 56]
     ])
 
-    // When unsubscribed Claude is hidden, only ChatGPT + Gemini appear in tray items and Gemini (38%) is lowest
+    // When unsubscribed Claude & Antigravity are hidden, only ChatGPT + Gemini appear and Gemini (38%) is lowest
     const withoutClaude = computeTraySummary(usages, {
       chatgpt: true,
       gemini: true,
-      claude: false
+      claude: false,
+      antigravity: false
     })
     expect(withoutClaude.lowestProviderId).toBe('gemini')
     expect(withoutClaude.lowestRemainingPct).toBe(38)
@@ -85,7 +88,8 @@ describe('tray summary computation', () => {
     const summary = computeTraySummary(usages, {
       chatgpt: true,
       gemini: true,
-      claude: true
+      claude: true,
+      antigravity: true
     })
 
     expect(summary.lowestProviderId).toBe('chatgpt')
@@ -95,7 +99,8 @@ describe('tray summary computation', () => {
     expect(summary.items.map((item) => [item.id, item.status])).toEqual([
       ['chatgpt', 'ok'],
       ['gemini', 'auth_required'],
-      ['claude', 'error']
+      ['claude', 'error'],
+      ['antigravity', 'auth_required']
     ])
   })
 
@@ -111,13 +116,14 @@ describe('tray summary computation', () => {
 
     const liveSummary = computeTraySummary(
       usages,
-      { chatgpt: true, gemini: true, claude: true },
+      { chatgpt: true, gemini: true, claude: true, antigravity: true },
       {
         dataSourceMode: 'live',
         authSources: {
           chatgpt: 'imported_session',
           gemini: 'imported_cookie', // previously connected -> expired should alert (!)
-          claude: 'none' // unsubscribed/never linked -> calm N/A
+          claude: 'none', // unsubscribed/never linked -> calm N/A
+          antigravity: 'none' // agy CLI not installed -> calm N/A
         }
       }
     )
@@ -125,7 +131,8 @@ describe('tray summary computation', () => {
     expect(liveSummary.items.map((item) => [item.id, item.badgeKind])).toEqual([
       ['chatgpt', 'percentage'],
       ['gemini', 'alert'],
-      ['claude', 'unavailable']
+      ['claude', 'unavailable'],
+      ['antigravity', 'unavailable']
     ])
 
     // Connected Claude Free account (status ok, sessionRemainingPct null) -> unavailable (N/A)
@@ -143,7 +150,7 @@ describe('tray summary computation', () => {
           updatedAt: 1_700_000_000_000
         }
       },
-      { chatgpt: true, gemini: true, claude: true },
+      { chatgpt: true, gemini: true, claude: true, antigravity: false },
       {
         dataSourceMode: 'live',
         authSources: {

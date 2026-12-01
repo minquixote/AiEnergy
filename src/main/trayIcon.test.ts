@@ -32,11 +32,12 @@ describe('trayIcon PNG generator', () => {
     expect(png2x.readUInt32BE(20)).toBe(32)
   })
 
-  it('renders true-square 16x16, 24x24, and 32x32 Windows system tray PNGs', () => {
+  it('renders true-square 16x16, 24x24, and 32x32 Windows system tray PNGs with up to 4 bars', () => {
     const items = [
       { id: 'chatgpt' as const, status: 'ok' as const, remainingPct: 5, level: 'low' as const, badgeKind: 'percentage' as const },
       { id: 'gemini' as const, status: 'ok' as const, remainingPct: 100, level: 'high' as const, badgeKind: 'percentage' as const },
-      { id: 'claude' as const, status: 'auth_required' as const, remainingPct: null, level: 'unknown' as const, badgeKind: 'unavailable' as const }
+      { id: 'claude' as const, status: 'auth_required' as const, remainingPct: null, level: 'unknown' as const, badgeKind: 'unavailable' as const },
+      { id: 'antigravity' as const, status: 'ok' as const, remainingPct: 56, level: 'high' as const, badgeKind: 'percentage' as const }
     ]
 
     const png1x = renderWindowsSquareTrayPng({ items, isDarkTheme: true, scale: 1 })
@@ -67,11 +68,12 @@ describe('trayIcon PNG generator', () => {
       scale: 2
     })
 
-    const threeProviders = renderMultiProviderTrayPng({
+    const fourProviders = renderMultiProviderTrayPng({
       items: [
         { id: 'chatgpt', status: 'ok', remainingPct: 100, level: 'high' },
         { id: 'gemini', status: 'ok', remainingPct: 38, level: 'medium' },
-        { id: 'claude', status: 'ok', remainingPct: 14, level: 'low' }
+        { id: 'claude', status: 'ok', remainingPct: 14, level: 'low' },
+        { id: 'antigravity', status: 'ok', remainingPct: 56, level: 'high' }
       ],
       showPercentage: true,
       isDarkTheme: false,
@@ -94,7 +96,7 @@ describe('trayIcon PNG generator', () => {
     expect(twoProviders.logicalHeight).toBe(20)
     expect(twoProviders.pixelHeight).toBe(40)
 
-    expect(threeProviders.logicalWidth).toBeGreaterThan(twoProviders.logicalWidth)
+    expect(fourProviders.logicalWidth).toBeGreaterThan(twoProviders.logicalWidth)
     expect(barsOnly.logicalWidth).toBeLessThan(twoProviders.logicalWidth)
   })
 
@@ -111,18 +113,24 @@ describe('trayIcon PNG generator', () => {
   })
 
   it('formats multi-provider hover tooltip cleanly including N/A items', () => {
-    const names = { chatgpt: 'ChatGPT', gemini: 'Gemini', claude: 'Claude' }
+    const names = {
+      chatgpt: 'ChatGPT',
+      gemini: 'Gemini',
+      claude: 'Claude',
+      antigravity: 'Antigravity'
+    }
     expect(
       formatTrayTooltip(
         'AI Energy Bar',
         [
           { id: 'chatgpt', status: 'ok', remainingPct: 72, level: 'high', badgeKind: 'percentage' },
           { id: 'gemini', status: 'auth_required', remainingPct: null, level: 'unknown', badgeKind: 'alert' },
-          { id: 'claude', status: 'auth_required', remainingPct: null, level: 'unknown', badgeKind: 'unavailable' }
+          { id: 'claude', status: 'auth_required', remainingPct: null, level: 'unknown', badgeKind: 'unavailable' },
+          { id: 'antigravity', status: 'ok', remainingPct: 56, level: 'high', badgeKind: 'percentage' }
         ],
         names
       )
-    ).toBe('AI Energy Bar · ChatGPT 72% · Gemini 재로그인 필요 · Claude N/A')
+    ).toBe('AI Energy Bar · ChatGPT 72% · Gemini 재로그인 필요 · Claude N/A · Antigravity 56%')
 
     expect(formatTrayTooltip('AI Energy Bar', [], names)).toBe('AI Energy Bar · 활성 플랫폼 없음')
   })

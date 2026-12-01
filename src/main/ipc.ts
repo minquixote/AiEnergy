@@ -8,7 +8,8 @@ import type { EnergyCoordinator } from './scheduler'
 const EXTERNAL_PROVIDER_URLS: Record<ProviderId, string> = {
   chatgpt: 'https://chatgpt.com/api/auth/session',
   gemini: 'https://gemini.google.com/usage',
-  claude: 'https://claude.ai/settings/usage'
+  claude: 'https://claude.ai/settings/usage',
+  antigravity: 'https://antigravity.google/docs/getting-started/'
 }
 
 export function registerIpcHandlers(

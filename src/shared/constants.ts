@@ -15,7 +15,7 @@ export const APP_AUTHOR = {
   repositoryUrl: 'https://github.com/minquixote/AiEnergy'
 } as const
 
-export const PROVIDER_ORDER: readonly ProviderId[] = ['chatgpt', 'gemini', 'claude']
+export const PROVIDER_ORDER: readonly ProviderId[] = ['chatgpt', 'gemini', 'claude', 'antigravity']
 
 export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
   chatgpt: {
@@ -41,10 +41,23 @@ export const PROVIDER_META: Record<ProviderId, ProviderMeta> = {
     partition: 'persist:claude',
     loginUrl: 'https://claude.ai/login',
     usageUrl: 'https://claude.ai/settings/usage'
+  },
+  antigravity: {
+    id: 'antigravity',
+    name: 'Antigravity',
+    planLabel: 'agy CLI',
+    partition: 'persist:antigravity',
+    loginUrl: 'https://antigravity.google/docs/getting-started/',
+    usageUrl: 'https://antigravity.google/docs/getting-started/'
   }
 }
 
-export const LIVE_SUPPORTED_PROVIDERS: readonly ProviderId[] = ['chatgpt', 'gemini', 'claude']
+export const LIVE_SUPPORTED_PROVIDERS: readonly ProviderId[] = [
+  'chatgpt',
+  'gemini',
+  'claude',
+  'antigravity'
+]
 
 export const REFRESH_INTERVAL_OPTIONS: readonly RefreshIntervalMinutes[] = [1, 5, 10, 15]
 
@@ -58,9 +71,9 @@ export const ENERGY_THRESHOLDS = {
 
 export const POPOVER_DIMENSIONS = {
   WIDTH: 340,
-  INITIAL_HEIGHT: 460,
+  INITIAL_HEIGHT: 480,
   MIN_HEIGHT: 260,
-  MAX_HEIGHT: 620
+  MAX_HEIGHT: 680
 } as const
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -75,8 +88,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enabledProviders: {
     chatgpt: true,
     gemini: true,
-    claude: true
-  }
+    claude: true,
+    antigravity: true
+  },
+  antigravityCliPath: ''
 }
 
 export const MOCK_SCENARIOS: ReadonlyArray<{

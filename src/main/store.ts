@@ -1,6 +1,11 @@
 import { safeStorage } from 'electron'
 import Store from 'electron-store'
-import { DEFAULT_SETTINGS, REFRESH_INTERVAL_OPTIONS } from '../shared/constants'
+import {
+  DEFAULT_SETTINGS,
+  PROVIDER_META,
+  PROVIDER_ORDER,
+  REFRESH_INTERVAL_OPTIONS
+} from '../shared/constants'
 import type {
   AppSettings,
   DebugLogEntry,
@@ -174,7 +179,25 @@ export class AppStore {
   }
 
   getCachedUsages(): Record<ProviderId, ProviderUsage> | null {
-    return this.store.get('cachedUsages') ?? null
+    const raw = this.store.get('cachedUsages')
+    if (!raw) return null
+    const now = this.store.get('lastUpdatedAt') ?? Date.now()
+    const normalized = { ...raw } as Record<ProviderId, ProviderUsage>
+    for (const id of PROVIDER_ORDER) {
+      if (!normalized[id]) {
+        normalized[id] = {
+          id,
+          status: 'auth_required',
+          sessionRemainingPct: null,
+          sessionResetAt: null,
+          weeklyRemainingPct: null,
+          weeklyResetAt: null,
+          updatedAt: now,
+          errorMessage: `${PROVIDER_META[id].name} 연결 상태를 확인하는 중입니다.`
+        }
+      }
+    }
+    return normalized
   }
 
   setCachedUsages(usages: Record<ProviderId, ProviderUsage>, updatedAt: number): void {
@@ -198,7 +221,8 @@ export class AppStore {
     return {
       chatgpt: raw.chatgpt ?? defaults.chatgpt,
       gemini: raw.gemini ?? defaults.gemini,
-      claude: raw.claude ?? defaults.claude
+      claude: raw.claude ?? defaults.claude,
+      antigravity: raw.antigravity ?? defaults.antigravity
     }
   }
 

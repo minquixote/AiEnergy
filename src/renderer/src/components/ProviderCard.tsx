@@ -172,7 +172,7 @@ export function ProviderCard({
       {usage.status === 'ok' && sessionPct !== null ? (
         <div className="mt-2.5">
           <div className="mb-1.5 flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-1.5">
+            <div className="flex items-baseline gap-1.5 min-w-0">
               <span
                 className="text-[19px] font-bold tracking-[-0.02em] leading-none tabular-nums"
                 style={{ color: 'var(--text-primary)' }}
@@ -182,10 +182,18 @@ export function ProviderCard({
               <span className="text-[11.5px] font-medium" style={{ color: 'var(--text-secondary)' }}>
                 남음
               </span>
+              {usage.activePoolLabel && (
+                <span
+                  className="truncate text-[10px] font-medium"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  · {usage.activePoolLabel}
+                </span>
+              )}
             </div>
 
             <span
-              className="rounded px-1.5 py-[1px] text-[10px] font-semibold"
+              className="shrink-0 rounded px-1.5 py-[1px] text-[10px] font-semibold"
               style={{
                 backgroundColor: LEVEL_SOFT_BG[level],
                 color: LEVEL_TEXT_COLOR[level]
@@ -212,19 +220,118 @@ export function ProviderCard({
             )}
           </div>
 
-          {weeklyPct !== null && (
+          {usage.pools && usage.pools.length > 0 ? (
             <div
-              className="mt-2.5 flex items-center justify-between gap-2 pt-2 text-[11px] tabular-nums"
+              className="mt-2.5 flex flex-col gap-1.5 pt-2 text-[10.5px] tabular-nums"
               style={{
                 borderTop: '1px solid var(--border-hairline)',
                 color: 'var(--text-secondary)'
               }}
             >
-              <span className="truncate">
-                주간 <strong style={{ color: 'var(--text-primary)' }}>{weeklyPct}%</strong> 남음
-                {weeklyResetLabel ? ` · ${weeklyResetLabel}` : ''}
-              </span>
+              {usage.pools.map((pool) => {
+                const p5h =
+                  pool.sessionRemainingPct !== null
+                    ? clampPercentage(pool.sessionRemainingPct)
+                    : null
+                const pWeekly =
+                  pool.weeklyRemainingPct !== null
+                    ? clampPercentage(pool.weeklyRemainingPct)
+                    : null
+                const tightestPoolPct =
+                  p5h !== null && pWeekly !== null
+                    ? Math.min(p5h, pWeekly)
+                    : (p5h ?? pWeekly)
+                const poolLevel = getEnergyLevel(tightestPoolPct)
+                const p5hLevel = getEnergyLevel(p5h)
+                const pWeeklyLevel = getEnergyLevel(pWeekly)
+
+                const tooltipParts: string[] = [pool.label]
+                if (p5h !== null) {
+                  const reset5h = formatResetTime(pool.sessionResetAt, false)
+                  tooltipParts.push(`5시간 ${p5h}%${reset5h ? ` (${reset5h})` : ''}`)
+                }
+                if (pWeekly !== null) {
+                  const resetW = formatResetTime(pool.weeklyResetAt, true)
+                  tooltipParts.push(`주간 ${pWeekly}%${resetW ? ` (${resetW})` : ''}`)
+                }
+
+                return (
+                  <div
+                    key={pool.id}
+                    className="flex items-center justify-between gap-2"
+                    title={tooltipParts.join(' · ')}
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0 font-medium">
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor:
+                            poolLevel === 'high'
+                              ? 'var(--energy-high)'
+                              : poolLevel === 'medium'
+                                ? 'var(--energy-medium)'
+                                : poolLevel === 'low'
+                                  ? 'var(--energy-low)'
+                                  : 'var(--energy-unknown)'
+                        }}
+                      />
+                      <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                        {pool.label}
+                      </span>
+                    </span>
+
+                    <span className="shrink-0">
+                      {p5h !== null && (
+                        <>
+                          5시간{' '}
+                          <strong
+                            style={{
+                              color:
+                                p5hLevel === 'high'
+                                  ? 'var(--text-primary)'
+                                  : LEVEL_TEXT_COLOR[p5hLevel]
+                            }}
+                          >
+                            {p5h}%
+                          </strong>
+                        </>
+                      )}
+                      {p5h !== null && pWeekly !== null && ' · '}
+                      {pWeekly !== null && (
+                        <>
+                          주간{' '}
+                          <strong
+                            style={{
+                              color:
+                                pWeeklyLevel === 'high'
+                                  ? 'var(--text-primary)'
+                                  : LEVEL_TEXT_COLOR[pWeeklyLevel]
+                            }}
+                          >
+                            {pWeekly}%
+                          </strong>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                )
+              })}
             </div>
+          ) : (
+            weeklyPct !== null && (
+              <div
+                className="mt-2.5 flex items-center justify-between gap-2 pt-2 text-[11px] tabular-nums"
+                style={{
+                  borderTop: '1px solid var(--border-hairline)',
+                  color: 'var(--text-secondary)'
+                }}
+              >
+                <span className="truncate">
+                  주간 <strong style={{ color: 'var(--text-primary)' }}>{weeklyPct}%</strong> 남음
+                  {weeklyResetLabel ? ` · ${weeklyResetLabel}` : ''}
+                </span>
+              </div>
+            )
           )}
         </div>
       ) : isQuotaUnavailable ? (

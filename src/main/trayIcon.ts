@@ -192,6 +192,14 @@ function sdProviderIcon(
       const combined = Math.max(petals, coreCutout)
       return combined * radius
     }
+
+    case 'antigravity': {
+      // Ascending arched 'A' crest matching the Google Antigravity emblem
+      const leftLeg = sdSegment(x, y, 0, -0.82, -0.74, 0.82) - 0.19
+      const rightLeg = sdSegment(x, y, 0, -0.82, 0.74, 0.82) - 0.19
+      const archCrown = sdCircle(x, y, 0, -0.62, 0.24)
+      return Math.min(leftLeg, rightLeg, archCrown) * radius
+    }
   }
 }
 
@@ -555,15 +563,15 @@ export function renderWindowsSquareTrayPng(options: WindowsSquareTrayRenderOptio
   const stroke = 1.15
   const aa = 0.72 / scale
 
-  const activeItems = items.slice(0, 3)
+  const activeItems = items.slice(0, 4)
   const barCount = Math.max(1, activeItems.length)
   const barLeft = 2.8
   const barRight = 13.2
   const barW = barRight - barLeft
   const barCx = (barLeft + barRight) / 2
 
-  const barH = barCount === 1 ? 4.4 : barCount === 2 ? 3.4 : 2.35
-  const barGap = barCount === 1 ? 0 : barCount === 2 ? 1.8 : 1.2
+  const barH = barCount === 1 ? 4.4 : barCount === 2 ? 3.4 : barCount === 3 ? 2.35 : 1.85
+  const barGap = barCount === 1 ? 0 : barCount === 2 ? 1.8 : barCount === 3 ? 1.2 : 0.85
   const totalBarsH = barCount * barH + (barCount - 1) * barGap
   const topStart = cy - totalBarsH / 2
 

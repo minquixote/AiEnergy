@@ -5,9 +5,14 @@ import type { ProviderId, ProviderUsage } from '../../shared/types'
 export type CollectionStrategy =
   | 'cdp_json'
   | 'session_fetch'
+  | 'cli_json'
   | 'dom_fallback'
   | 'auth_check'
   | 'unimplemented'
+
+export interface ProviderCollectOptions {
+  forceRefresh?: boolean
+}
 
 export interface ProviderCollectResult {
   usage: ProviderUsage
@@ -19,7 +24,7 @@ export interface ProviderCollectResult {
 
 export interface ProviderAdapter {
   readonly id: ProviderId
-  collect(): Promise<ProviderCollectResult>
+  collect(options?: ProviderCollectOptions): Promise<ProviderCollectResult>
 }
 
 export interface CapturedNetworkJson {

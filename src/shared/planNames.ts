@@ -102,3 +102,57 @@ export function formatClaudePlanName(org: {
   if (caps.length > 0 || tier.length > 0) return 'Free'
   return null
 }
+
+/**
+ * Formats Antigravity plan/tier names returned by `agy -p /usage --output-format json`
+ * (or inferred from Google AI subscription tier strings).
+ */
+export function formatAntigravityPlanName(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null
+  const trimmed = raw.trim()
+  const normalized = trimmed.toUpperCase().replace(/[\s-]+/g, '_')
+
+  if (
+    normalized === 'UNRECOGNIZED' ||
+    normalized === 'UNKNOWN' ||
+    normalized === 'UNSPECIFIED' ||
+    normalized === 'SUBSCRIPTION_TIER_UNSPECIFIED'
+  ) {
+    return null
+  }
+
+  const exactMap: Record<string, string> = {
+    FREE: 'Free',
+    FREE_TIER: 'Free',
+    TIER0: 'Free',
+    STARTER: 'Starter',
+    PLUS: 'Plus',
+    AI_PLUS: 'Plus',
+    GOOGLE_AI_PLUS: 'Plus',
+    TIER1: 'Pro',
+    PRO: 'Pro',
+    AI_PRO: 'Pro',
+    GOOGLE_AI_PRO: 'Pro',
+    TIER2: 'Ultra',
+    ULTRA: 'Ultra',
+    AI_ULTRA: 'Ultra',
+    GOOGLE_AI_ULTRA: 'Ultra',
+    GOOGLE_AI_ULTRA_20X: 'Ultra',
+    ULTRA_LITE: 'Ultra Lite',
+    AI_ULTRA_LITE: 'Ultra Lite',
+    BUSINESS: 'Business',
+    ENTERPRISE: 'Enterprise',
+    GEMINI_ENTERPRISE: 'Enterprise',
+    GEMINI_ENTERPRISE_PLUS: 'Enterprise Plus'
+  }
+
+  if (exactMap[normalized]) return exactMap[normalized]
+  if (normalized.includes('ULTRA')) return 'Ultra'
+  if (normalized.includes('ENTERPRISE')) return 'Enterprise'
+  if (normalized.includes('BUSINESS')) return 'Business'
+  if (normalized.includes('PRO')) return 'Pro'
+  if (normalized.includes('PLUS')) return 'Plus'
+  if (normalized.includes('FREE')) return 'Free'
+
+  return titleCaseWords(trimmed)
+}

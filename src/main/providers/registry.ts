@@ -1,5 +1,6 @@
 import type { ProviderId } from '../../shared/types'
 import type { AppStore } from '../store'
+import { createAntigravityAdapter } from './antigravity'
 import type { ProviderAdapter } from './base'
 import { createChatGptAdapter } from './chatgpt'
 import { createClaudeAdapter } from './claude'
@@ -17,7 +18,10 @@ export function createProviderRegistry(store: AppStore): ProviderRegistry {
       () => store.getImportedGeminiCookie(),
       (cred) => store.saveImportedGeminiCookie(cred)
     ),
-    claude: createClaudeAdapter(() => store.getImportedClaudeCookie())
+    claude: createClaudeAdapter(() => store.getImportedClaudeCookie()),
+    antigravity: createAntigravityAdapter({
+      getCustomBinaryPath: () => store.getSettings().antigravityCliPath
+    })
   }
 
   return {

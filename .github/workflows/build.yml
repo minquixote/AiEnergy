@@ -125,7 +125,7 @@ jobs:
           body: |
             ## AI Energy Bar ${{ github.ref_name }}
 
-            ChatGPT, Google Gemini, Claude 구독의 실시간 잔여 사용량을 macOS 메뉴바 및 Windows 시스템 트레이 / 항상 위 미니 바로 확인하는 로컬 전용 데스크톱 위젯입니다.
+            ChatGPT, Google Gemini, Claude, Google Antigravity의 실시간 잔여 사용량을 macOS 메뉴바 및 Windows 시스템 트레이 / 항상 위 미니 바로 확인하는 로컬 전용 데스크톱 위젯입니다.
 
             ### 다운로드 안내
             - **Windows 10/11 (일반 설치 권장)**: `ai-energy-bar-*-win-x64-setup.exe`

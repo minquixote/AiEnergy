@@ -45,6 +45,35 @@ export function buildMockUsages(
           weeklyResetAt: isoFromNow(now, 6 * DAY_MS + 2 * HOUR_MS),
           planName: 'Max',
           updatedAt: now
+        },
+        antigravity: {
+          id: 'antigravity',
+          status: 'ok',
+          sessionRemainingPct: 76,
+          sessionResetAt: isoFromNow(now, 3 * HOUR_MS + 5 * MINUTE_MS),
+          weeklyRemainingPct: 88,
+          weeklyResetAt: isoFromNow(now, 5 * DAY_MS + 7 * HOUR_MS),
+          planName: 'Pro',
+          activePoolLabel: 'Claude·GPT 5시간',
+          pools: [
+            {
+              id: 'gemini',
+              label: 'Gemini',
+              sessionRemainingPct: 92,
+              sessionResetAt: isoFromNow(now, 4 * HOUR_MS + 10 * MINUTE_MS),
+              weeklyRemainingPct: 96,
+              weeklyResetAt: isoFromNow(now, 5 * DAY_MS + 7 * HOUR_MS)
+            },
+            {
+              id: 'third_party',
+              label: 'Claude·GPT',
+              sessionRemainingPct: 76,
+              sessionResetAt: isoFromNow(now, 3 * HOUR_MS + 5 * MINUTE_MS),
+              weeklyRemainingPct: 88,
+              weeklyResetAt: isoFromNow(now, 5 * DAY_MS + 7 * HOUR_MS)
+            }
+          ],
+          updatedAt: now
         }
       }
 
@@ -78,6 +107,35 @@ export function buildMockUsages(
           weeklyRemainingPct: 88,
           weeklyResetAt: isoFromNow(now, 5 * DAY_MS + 1 * HOUR_MS),
           planName: 'Max',
+          updatedAt: now
+        },
+        antigravity: {
+          id: 'antigravity',
+          status: 'ok',
+          sessionRemainingPct: 41,
+          sessionResetAt: isoFromNow(now, 1 * HOUR_MS + 22 * MINUTE_MS),
+          weeklyRemainingPct: 70,
+          weeklyResetAt: isoFromNow(now, 3 * DAY_MS + 4 * HOUR_MS),
+          planName: 'Pro',
+          activePoolLabel: 'Claude·GPT 5시간',
+          pools: [
+            {
+              id: 'gemini',
+              label: 'Gemini',
+              sessionRemainingPct: 62,
+              sessionResetAt: isoFromNow(now, 2 * HOUR_MS + 45 * MINUTE_MS),
+              weeklyRemainingPct: 84,
+              weeklyResetAt: isoFromNow(now, 4 * DAY_MS + 2 * HOUR_MS)
+            },
+            {
+              id: 'third_party',
+              label: 'Claude·GPT',
+              sessionRemainingPct: 41,
+              sessionResetAt: isoFromNow(now, 1 * HOUR_MS + 22 * MINUTE_MS),
+              weeklyRemainingPct: 70,
+              weeklyResetAt: isoFromNow(now, 3 * DAY_MS + 4 * HOUR_MS)
+            }
+          ],
           updatedAt: now
         }
       }
@@ -115,6 +173,17 @@ export function buildMockUsages(
           planName: null,
           updatedAt: now,
           errorMessage: '사용량 응답을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
+        },
+        antigravity: {
+          id: 'antigravity',
+          status: 'auth_required',
+          sessionRemainingPct: null,
+          sessionResetAt: null,
+          weeklyRemainingPct: null,
+          weeklyResetAt: null,
+          planName: null,
+          updatedAt: now,
+          errorMessage: 'Antigravity CLI(agy) 로그인이 필요합니다. 터미널에서 agy로 로그인해 주세요.'
         }
       }
 
@@ -150,6 +219,35 @@ export function buildMockUsages(
           weeklyResetAt: isoFromNow(now, 6 * DAY_MS + 5 * HOUR_MS),
           planName: 'Max',
           updatedAt: now
+        },
+        antigravity: {
+          id: 'antigravity',
+          status: 'ok',
+          sessionRemainingPct: 56,
+          sessionResetAt: isoFromNow(now, 2 * HOUR_MS + 12 * MINUTE_MS),
+          weeklyRemainingPct: 78,
+          weeklyResetAt: isoFromNow(now, 4 * DAY_MS + 6 * HOUR_MS),
+          planName: 'Pro',
+          activePoolLabel: 'Claude·GPT 5시간',
+          pools: [
+            {
+              id: 'gemini',
+              label: 'Gemini',
+              sessionRemainingPct: 81,
+              sessionResetAt: isoFromNow(now, 3 * HOUR_MS + 20 * MINUTE_MS),
+              weeklyRemainingPct: 92,
+              weeklyResetAt: isoFromNow(now, 5 * DAY_MS + 2 * HOUR_MS)
+            },
+            {
+              id: 'third_party',
+              label: 'Claude·GPT',
+              sessionRemainingPct: 56,
+              sessionResetAt: isoFromNow(now, 2 * HOUR_MS + 12 * MINUTE_MS),
+              weeklyRemainingPct: 78,
+              weeklyResetAt: isoFromNow(now, 4 * DAY_MS + 6 * HOUR_MS)
+            }
+          ],
+          updatedAt: now
         }
       }
   }
@@ -160,8 +258,9 @@ export function nudgeMockUsages(
   now: number = Date.now()
 ): Record<ProviderId, ProviderUsage> {
   const next = { ...current }
-  for (const id of ['chatgpt', 'gemini', 'claude'] as const) {
+  for (const id of ['chatgpt', 'gemini', 'claude', 'antigravity'] as const) {
     const item = current[id]
+    if (!item) continue
     if (item.status !== 'ok' || item.sessionRemainingPct === null) {
       next[id] = { ...item, updatedAt: now }
       continue
@@ -169,9 +268,19 @@ export function nudgeMockUsages(
     // Slight realistic tick (-1% or reset to 100% if depleted) on manual refresh in mock mode
     const adjusted =
       item.sessionRemainingPct <= 2 ? 100 : clampPercentage(item.sessionRemainingPct - 1)
+    const nextPools = item.pools?.map((pool) => ({
+      ...pool,
+      sessionRemainingPct:
+        pool.sessionRemainingPct === null
+          ? null
+          : pool.sessionRemainingPct <= 2
+            ? 100
+            : clampPercentage(pool.sessionRemainingPct - 1)
+    }))
     next[id] = {
       ...item,
       sessionRemainingPct: adjusted,
+      ...(nextPools ? { pools: nextPools } : {}),
       updatedAt: now
     }
   }

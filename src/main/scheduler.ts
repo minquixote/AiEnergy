@@ -17,6 +17,10 @@ import type {
 import { createDebugLogEntry, formatDebugLogsReport } from './debugLog'
 import { applyLaunchAtLoginSetting } from './loginItem'
 import { createInitialAlertStateMap, UsageNotifier } from './notifier'
+import {
+  findAntigravityCliBinary,
+  resolveAntigravityAuthSource
+} from './providers/antigravity'
 import type { ProviderCollectResult } from './providers/base'
 import { resolveChatGptAuthSource } from './providers/chatgpt'
 import { parseImportedChatGptSession } from './providers/chatgptAuth'
@@ -73,7 +77,8 @@ export class EnergyCoordinator {
   private authSources: Record<ProviderId, ProviderAuthSource> = {
     chatgpt: 'none',
     gemini: 'none',
-    claude: 'none'
+    claude: 'none',
+    antigravity: 'none'
   }
   private refreshTimer: NodeJS.Timeout | null = null
 
@@ -91,7 +96,7 @@ export class EnergyCoordinator {
     const cached = store.getCachedUsages()
     const cachedAt = store.getLastUpdatedAt()
     if (cached && cachedAt) {
-      this.usages = cached
+      this.usages = { ...buildInitialLiveUsages(cachedAt), ...cached }
       this.lastUpdatedAt = cachedAt
     } else if (this.settings.dataSourceMode === 'mock') {
       const now = Date.now()
@@ -319,7 +324,7 @@ export class EnergyCoordinator {
         }
       }
       this.store.saveImportedGeminiCookie(parsed.credential)
-    } else {
+    } else if (providerId === 'claude') {
       const parsed = parseImportedClaudeCookie(rawInput)
       if (!parsed.ok || !parsed.credential) {
         return {
@@ -329,6 +334,21 @@ export class EnergyCoordinator {
         }
       }
       this.store.saveImportedClaudeCookie(parsed.credential)
+    } else if (providerId === 'antigravity') {
+      const customPath = rawInput.trim().replace(/^["']|["']$/g, '')
+      if (customPath) {
+        const verified = findAntigravityCliBinary({ customPath })
+        if (!verified) {
+          return {
+            ok: false,
+            error: `지정한 경로에서 실행 가능한 agy CLI를 찾지 못했습니다: ${customPath}`,
+            snapshot: this.getSnapshot()
+          }
+        }
+        this.settings = this.store.updateSettings({ antigravityCliPath: customPath })
+      } else if (this.settings.antigravityCliPath) {
+        this.settings = this.store.updateSettings({ antigravityCliPath: '' })
+      }
     }
 
     this.rateLimitBackoff.delete(providerId)
@@ -381,8 +401,12 @@ export class EnergyCoordinator {
       this.store.clearImportedChatGptSession()
     } else if (providerId === 'gemini') {
       this.store.clearImportedGeminiCookie()
-    } else {
+    } else if (providerId === 'claude') {
       this.store.clearImportedClaudeCookie()
+    } else if (providerId === 'antigravity') {
+      if (this.settings.antigravityCliPath) {
+        this.settings = this.store.updateSettings({ antigravityCliPath: '' })
+      }
     }
     this.rateLimitBackoff.delete(providerId)
     await this.syncAuthSources()
@@ -398,7 +422,10 @@ export class EnergyCoordinator {
         weeklyRemainingPct: null,
         weeklyResetAt: null,
         updatedAt: now,
-        errorMessage: '연결이 해제되었습니다. 카드를 클릭해 다시 연결해 주세요.'
+        errorMessage:
+          providerId === 'antigravity'
+            ? '로컬 캐시가 초기화되었습니다. 카드를 클릭해 Antigravity CLI를 다시 감지해 주세요.'
+            : '연결이 해제되었습니다. 카드를 클릭해 다시 연결해 주세요.'
       }
     }
     this.lastUpdatedAt = now
@@ -431,7 +458,8 @@ export class EnergyCoordinator {
       resolveClaudeAuthSource(() => this.store.getImportedClaudeCookie())
     ])
     const gemini = resolveGeminiAuthSource(() => this.store.getImportedGeminiCookie())
-    this.authSources = { chatgpt, gemini, claude }
+    const antigravity = resolveAntigravityAuthSource(() => this.settings.antigravityCliPath)
+    this.authSources = { chatgpt, gemini, claude, antigravity }
   }
 
   private async refreshSingleProvider(providerId: ProviderId): Promise<void> {
@@ -443,7 +471,7 @@ export class EnergyCoordinator {
     this.emit()
     try {
       await this.syncAuthSources()
-      const result = await adapter.collect()
+      const result = await adapter.collect({ forceRefresh: true })
       this.applyLiveResult(providerId, result)
       const now = Date.now()
       this.lastUpdatedAt = now
@@ -588,7 +616,7 @@ export class EnergyCoordinator {
         targets.map(async (id) => {
           const adapter = this.registry.get(id)
           if (!adapter) return null
-          const res = await adapter.collect()
+          const res = await adapter.collect({ forceRefresh: isManual })
           return { id, res }
         })
       )

@@ -32,7 +32,8 @@ const RENDERER_HTML = `<!doctype html>
   const ICON_OPTICAL_SIZE = {
     chatgpt: 14.0,
     gemini: 15.2,
-    claude: 14.8
+    claude: 14.8,
+    antigravity: 14.4
   };
 
   const FONT_FAMILY =
@@ -54,11 +55,11 @@ const RENDERER_HTML = `<!doctype html>
 
   function getCachedPaths() {
     if (!window.__providerPaths) {
-      window.__providerPaths = {
-        chatgpt: new Path2D(ICON_PATHS.chatgpt),
-        gemini: new Path2D(ICON_PATHS.gemini),
-        claude: new Path2D(ICON_PATHS.claude)
-      };
+      const map = {};
+      for (const id of Object.keys(ICON_PATHS)) {
+        map[id] = new Path2D(ICON_PATHS[id]);
+      }
+      window.__providerPaths = map;
     }
     return window.__providerPaths;
   }
@@ -294,7 +295,7 @@ export class TrayCanvasRenderer {
     this.readyPromise = (async () => {
       try {
         const win = new BrowserWindow({
-          width: 320,
+          width: 380,
           height: 64,
           show: false,
           frame: false,

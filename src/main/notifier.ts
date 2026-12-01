@@ -29,7 +29,8 @@ export function createInitialAlertStateMap(): Record<ProviderId, ProviderAlertSt
   return {
     chatgpt: createInitialAlertState(),
     gemini: createInitialAlertState(),
-    claude: createInitialAlertState()
+    claude: createInitialAlertState(),
+    antigravity: createInitialAlertState()
   }
 }
 
@@ -133,7 +134,9 @@ export class UsageNotifier {
     const nextStates = { ...prevStates }
 
     for (const id of PROVIDER_ORDER) {
-      const { nextState, notification } = evaluateAlertTransition(prevStates[id], usages[id], {
+      const usage = usages[id]
+      if (!usage) continue
+      const { nextState, notification } = evaluateAlertTransition(prevStates[id], usage, {
         providerEnabled: enabledProviders[id],
         notificationsEnabled
       })

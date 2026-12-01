@@ -1,6 +1,15 @@
-export type ProviderId = 'chatgpt' | 'gemini' | 'claude'
+export type ProviderId = 'chatgpt' | 'gemini' | 'claude' | 'antigravity'
 
 export type ProviderStatus = 'ok' | 'auth_required' | 'error'
+
+export interface ProviderQuotaPool {
+  id: string // 예: 'gemini' | 'third_party' | 'argon'
+  label: string // 예: 'Gemini' | 'Claude·GPT'
+  sessionRemainingPct: number | null // 5시간 잔여 % (0 ~ 100)
+  sessionResetAt: string | null // ISO 시각 또는 원문
+  weeklyRemainingPct: number | null // 주간 잔여 % (0 ~ 100)
+  weeklyResetAt: string | null
+}
 
 export interface ProviderUsage {
   id: ProviderId
@@ -11,6 +20,8 @@ export interface ProviderUsage {
   weeklyResetAt: string | null
   updatedAt: number // timestamp
   planName?: string | null // 현재 계정의 실제 구독제 (예: Pro 100, Pro 200, Go, Pro, Ultra, Max)
+  pools?: ProviderQuotaPool[] // 다중 모델 풀 상세 (예: Antigravity Gemini / Claude·GPT)
+  activePoolLabel?: string | null // 메인 게이지 기준 풀/윈도우 (예: 'Claude·GPT 5시간')
   errorMessage?: string
 }
 
@@ -48,6 +59,7 @@ export interface AppSettings {
   dataSourceMode: DataSourceMode
   mockScenario: MockScenarioId
   enabledProviders: Record<ProviderId, boolean>
+  antigravityCliPath?: string
 }
 
 export type TrayBadgeKind = 'percentage' | 'unavailable' | 'alert'
@@ -73,6 +85,7 @@ export type HostPlatform = 'darwin' | 'win32' | 'linux' | 'other'
 
 export type ProviderAuthSource =
   | 'codex_cli'
+  | 'antigravity_cli'
   | 'imported_session'
   | 'imported_cookie'
   | 'browser_partition'

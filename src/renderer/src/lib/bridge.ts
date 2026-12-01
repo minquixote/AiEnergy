@@ -45,6 +45,35 @@ function buildBrowserFallbackUsages(
         weeklyRemainingPct: 99,
         weeklyResetAt: iso(6.1 * day),
         updatedAt: now
+      },
+      antigravity: {
+        id: 'antigravity',
+        status: 'ok',
+        sessionRemainingPct: 76,
+        sessionResetAt: iso(3.1 * hour),
+        weeklyRemainingPct: 88,
+        weeklyResetAt: iso(5.3 * day),
+        planName: 'Pro',
+        activePoolLabel: 'Claude·GPT 5시간',
+        pools: [
+          {
+            id: 'gemini',
+            label: 'Gemini',
+            sessionRemainingPct: 92,
+            sessionResetAt: iso(4.1 * hour),
+            weeklyRemainingPct: 96,
+            weeklyResetAt: iso(5.3 * day)
+          },
+          {
+            id: 'third_party',
+            label: 'Claude·GPT',
+            sessionRemainingPct: 76,
+            sessionResetAt: iso(3.1 * hour),
+            weeklyRemainingPct: 88,
+            weeklyResetAt: iso(5.3 * day)
+          }
+        ],
+        updatedAt: now
       }
     }
   }
@@ -76,6 +105,35 @@ function buildBrowserFallbackUsages(
         sessionResetAt: iso(3.2 * hour),
         weeklyRemainingPct: 88,
         weeklyResetAt: iso(5 * day),
+        updatedAt: now
+      },
+      antigravity: {
+        id: 'antigravity',
+        status: 'ok',
+        sessionRemainingPct: 41,
+        sessionResetAt: iso(1.4 * hour),
+        weeklyRemainingPct: 70,
+        weeklyResetAt: iso(3.2 * day),
+        planName: 'Pro',
+        activePoolLabel: 'Claude·GPT 5시간',
+        pools: [
+          {
+            id: 'gemini',
+            label: 'Gemini',
+            sessionRemainingPct: 62,
+            sessionResetAt: iso(2.7 * hour),
+            weeklyRemainingPct: 84,
+            weeklyResetAt: iso(4.1 * day)
+          },
+          {
+            id: 'third_party',
+            label: 'Claude·GPT',
+            sessionRemainingPct: 41,
+            sessionResetAt: iso(1.4 * hour),
+            weeklyRemainingPct: 70,
+            weeklyResetAt: iso(3.2 * day)
+          }
+        ],
         updatedAt: now
       }
     }
@@ -111,6 +169,16 @@ function buildBrowserFallbackUsages(
         weeklyResetAt: null,
         updatedAt: now,
         errorMessage: '사용량 응답을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
+      },
+      antigravity: {
+        id: 'antigravity',
+        status: 'auth_required',
+        sessionRemainingPct: null,
+        sessionResetAt: null,
+        weeklyRemainingPct: null,
+        weeklyResetAt: null,
+        updatedAt: now,
+        errorMessage: 'Antigravity CLI(agy) 로그인이 필요합니다.'
       }
     }
   }
@@ -142,6 +210,35 @@ function buildBrowserFallbackUsages(
       weeklyRemainingPct: 99,
       weeklyResetAt: iso(6.2 * day),
       updatedAt: now
+    },
+    antigravity: {
+      id: 'antigravity',
+      status: 'ok',
+      sessionRemainingPct: 56,
+      sessionResetAt: iso(2.2 * hour),
+      weeklyRemainingPct: 78,
+      weeklyResetAt: iso(4.2 * day),
+      planName: 'Pro',
+      activePoolLabel: 'Claude·GPT 5시간',
+      pools: [
+        {
+          id: 'gemini',
+          label: 'Gemini',
+          sessionRemainingPct: 81,
+          sessionResetAt: iso(3.3 * hour),
+          weeklyRemainingPct: 92,
+          weeklyResetAt: iso(5.1 * day)
+        },
+        {
+          id: 'third_party',
+          label: 'Claude·GPT',
+          sessionRemainingPct: 56,
+          sessionResetAt: iso(2.2 * hour),
+          weeklyRemainingPct: 78,
+          weeklyResetAt: iso(4.2 * day)
+        }
+      ],
+      updatedAt: now
     }
   }
 }
@@ -169,8 +266,8 @@ function createBrowserFallbackBridge(): AiEnergyApi {
     platform: 'darwin',
     systemTheme: getSystemTheme(),
     isRefreshing: false,
-    authSources: { chatgpt: 'none', gemini: 'none', claude: 'none' },
-    appVersion: '0.1.0',
+    authSources: { chatgpt: 'none', gemini: 'none', claude: 'none', antigravity: 'none' },
+    appVersion: '0.2.0',
     isPackaged: false,
     debugLogCount: 0
   })
@@ -196,7 +293,7 @@ function createBrowserFallbackBridge(): AiEnergyApi {
       }
       cooldownUntil = now + MANUAL_REFRESH_COOLDOWN_MS
       lastUpdatedAt = now
-      for (const id of ['chatgpt', 'gemini', 'claude'] as const) {
+      for (const id of ['chatgpt', 'gemini', 'claude', 'antigravity'] as const) {
         const cur = usages[id]
         if (cur.status === 'ok' && cur.sessionRemainingPct !== null) {
           usages = {
@@ -251,7 +348,7 @@ function createBrowserFallbackBridge(): AiEnergyApi {
       }
     },
     importProviderSession: async (providerId, rawInput) => {
-      if (!rawInput.trim()) {
+      if (providerId !== 'antigravity' && !rawInput.trim()) {
         return { ok: false, error: '인증 정보를 붙여넣어 주세요.', snapshot: snapshot() }
       }
       const now = Date.now()
@@ -267,7 +364,8 @@ function createBrowserFallbackBridge(): AiEnergyApi {
       const urls: Record<ProviderId, string> = {
         chatgpt: 'https://chatgpt.com/api/auth/session',
         gemini: 'https://gemini.google.com/usage',
-        claude: 'https://claude.ai/settings/usage'
+        claude: 'https://claude.ai/settings/usage',
+        antigravity: 'https://antigravity.google/docs/getting-started/'
       }
       window.open(urls[providerId], '_blank', 'noopener,noreferrer')
     },

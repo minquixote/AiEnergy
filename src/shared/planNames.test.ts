@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatAntigravityPlanName,
   formatChatGptPlanName,
   formatClaudePlanName,
   formatGeminiPlanName
@@ -59,5 +60,18 @@ describe('formatClaudePlanName', () => {
     expect(formatClaudePlanName({ capabilities: ['enterprise'] })).toBe('Enterprise')
     expect(formatClaudePlanName({ capabilities: ['chat'] })).toBe('Free')
     expect(formatClaudePlanName({})).toBeNull()
+  })
+})
+
+describe('formatAntigravityPlanName', () => {
+  it('formats Antigravity Google AI subscription tiers cleanly', () => {
+    expect(formatAntigravityPlanName('GOOGLE_AI_PRO')).toBe('Pro')
+    expect(formatAntigravityPlanName('GOOGLE_AI_ULTRA')).toBe('Ultra')
+    expect(formatAntigravityPlanName('Google AI Ultra 20x')).toBe('Ultra')
+    expect(formatAntigravityPlanName('free-tier')).toBe('Free')
+    expect(formatAntigravityPlanName('STARTER')).toBe('Starter')
+    expect(formatAntigravityPlanName('BUSINESS')).toBe('Business')
+    expect(formatAntigravityPlanName('UNKNOWN')).toBeNull()
+    expect(formatAntigravityPlanName(null)).toBeNull()
   })
 })

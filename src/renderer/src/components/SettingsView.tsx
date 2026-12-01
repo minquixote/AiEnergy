@@ -96,6 +96,8 @@ function getAuthSourceLabel(source: ProviderAuthSource, platform: HostPlatform):
       return platform === 'win32'
         ? 'Codex CLI 자동 연동 (%USERPROFILE%\\.codex\\auth.json)'
         : 'Codex CLI 자동 연동 (~/.codex/auth.json)'
+    case 'antigravity_cli':
+      return 'Antigravity CLI 자동 연동 (agy)'
     case 'imported_session':
       return `브라우저 세션 연동됨 (${encLabel})`
     case 'imported_cookie':
@@ -117,6 +119,7 @@ function getCompactSubLabel(
   if (dataSourceMode === 'mock') return isConnected ? 'Mock 연동' : '로그인 필요'
   if (!isConnected) return '연결 필요'
   if (source === 'codex_cli') return 'Codex CLI'
+  if (source === 'antigravity_cli') return 'agy CLI'
   if (source === 'imported_session') return '세션 연동됨'
   if (source === 'imported_cookie') return '쿠키 연동됨'
   return '연동됨'
@@ -148,7 +151,8 @@ export function SettingsView({
   const [inputs, setInputs] = useState<Record<ProviderId, string>>({
     chatgpt: '',
     gemini: '',
-    claude: ''
+    claude: '',
+    antigravity: settings.antigravityCliPath ?? ''
   })
   const [errors, setErrors] = useState<Partial<Record<ProviderId, string | null>>>({})
   const [submittingId, setSubmittingId] = useState<ProviderId | null>(null)
@@ -158,6 +162,13 @@ export function SettingsView({
       setExpandedProvider(initialExpandedProvider)
     }
   }, [initialExpandedProvider])
+
+  useEffect(() => {
+    setInputs((prev) => ({
+      ...prev,
+      antigravity: settings.antigravityCliPath ?? ''
+    }))
+  }, [settings.antigravityCliPath])
 
   const themeOptions: ReadonlyArray<{
     id: ThemePreference
@@ -186,7 +197,9 @@ export function SettingsView({
         }))
         return
       }
-      setInputs((prev) => ({ ...prev, [providerId]: '' }))
+      if (providerId !== 'antigravity') {
+        setInputs((prev) => ({ ...prev, [providerId]: '' }))
+      }
       setExpandedProvider(null)
       onConnectSuccess()
     } finally {
@@ -203,7 +216,7 @@ export function SettingsView({
             데이터 소스
           </h2>
           <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-            3종 플랫폼 실연동 지원
+            4종 플랫폼 실연동 지원
           </span>
         </div>
         <div className="grid grid-cols-2 gap-1.5">
@@ -683,6 +696,123 @@ export function SettingsView({
                             이메일 로그인 창
                           </button>
                         </div>
+                      </div>
+                    )}
+
+                    {id === 'antigravity' && (
+                      <div
+                        className="flex flex-col gap-1.5 pt-2"
+                        style={{ borderTop: '1px solid var(--border-hairline)' }}
+                      >
+                        <div className="text-[11px] font-semibold">
+                          Antigravity 공식 CLI (agy) 자동 연동
+                        </div>
+                        <p
+                          className="text-[10px] leading-relaxed"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          설치된 공식 <code className="font-mono">agy</code> CLI의{' '}
+                          <code className="font-mono">/usage</code> 명령만 읽기 전용으로 호출하여
+                          토큰 소모나 OAuth 추출 없이 <strong>Gemini</strong> 및{' '}
+                          <strong>Claude·GPT</strong> 잔여량을 안전하게 조회합니다.
+                        </p>
+                        <p
+                          className="text-[10px] leading-relaxed"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {platform === 'win32' ? (
+                            <>
+                              미설치 시 PowerShell에서{' '}
+                              <code className="font-mono">
+                                irm https://antigravity.google/cli/install.ps1 | iex
+                              </code>{' '}
+                              설치 후 <code className="font-mono">agy</code>로 Google 로그인해
+                              주세요.
+                            </>
+                          ) : (
+                            <>
+                              미설치 시 터미널에서{' '}
+                              <code className="font-mono">
+                                curl -fsSL https://antigravity.google/cli/install.sh | bash
+                              </code>{' '}
+                              설치 후 <code className="font-mono">agy</code>로 Google 로그인해
+                              주세요.
+                            </>
+                          )}
+                        </p>
+
+                        <button
+                          id="btn-open-external-antigravity"
+                          type="button"
+                          onClick={() => onOpenExternalProviderPage('antigravity')}
+                          className="flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--surface-subtle)',
+                            color: 'var(--text-primary)',
+                            border: '1px solid var(--border-hairline)'
+                          }}
+                        >
+                          <ExternalLink className="h-3 w-3 shrink-0" />
+                          Antigravity CLI 설치 안내 열기
+                        </button>
+
+                        <div className="flex flex-col gap-1 pt-1">
+                          <label
+                            htmlFor="input-session-antigravity"
+                            className="text-[10px] font-medium"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            선택 사항: agy 실행 파일 경로 직접 지정 (비우면 자동 감지)
+                          </label>
+                          <input
+                            id="input-session-antigravity"
+                            type="text"
+                            value={inputValue}
+                            onChange={(e) => {
+                              setInputs((prev) => ({ ...prev, antigravity: e.target.value }))
+                              if (errorMsg) setErrors((prev) => ({ ...prev, antigravity: null }))
+                            }}
+                            placeholder={
+                              platform === 'win32'
+                                ? '예: C:\\Users\\name\\AppData\\Local\\agy\\bin\\agy.exe'
+                                : '예: ~/.local/bin/agy 또는 /opt/homebrew/bin/agy'
+                            }
+                            className="w-full rounded-md px-2 py-1.5 font-mono text-[10px] outline-none"
+                            style={{
+                              backgroundColor: 'var(--surface-card)',
+                              color: 'var(--text-primary)',
+                              border: '1px solid var(--border-strong)'
+                            }}
+                          />
+                        </div>
+
+                        {errorMsg && (
+                          <p
+                            className="text-[10.5px] leading-snug"
+                            style={{ color: 'var(--energy-low-text)' }}
+                          >
+                            {errorMsg}
+                          </p>
+                        )}
+
+                        <button
+                          id="btn-submit-session-antigravity"
+                          type="button"
+                          disabled={isSubmitting}
+                          onClick={() => void handleImportSubmit('antigravity')}
+                          className="flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[11px] font-semibold transition-opacity disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                          style={{
+                            backgroundColor: 'var(--text-primary)',
+                            color: 'var(--surface-shell)'
+                          }}
+                        >
+                          {isSubmitting ? (
+                            <RefreshCw className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Terminal className="h-3 w-3" />
+                          )}
+                          {isSubmitting ? 'Antigravity CLI 조회 중...' : 'Antigravity CLI 감지 및 연결'}
+                        </button>
                       </div>
                     )}
                   </div>

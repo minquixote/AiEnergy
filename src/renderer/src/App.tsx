@@ -110,7 +110,7 @@ export function App() {
       )}
 
       {view === 'main' ? (
-        <main className="flex flex-col gap-2.5 p-3">
+        <main className="main-cards-scroll flex flex-col gap-2.5 p-3">
           {enabledIds.length > 0 ? (
             enabledIds.map((id) => (
               <ProviderCard

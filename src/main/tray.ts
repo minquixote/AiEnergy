@@ -19,7 +19,8 @@ export interface TrayCallbacks {
 const PROVIDER_NAMES: Record<ProviderId, string> = {
   chatgpt: PROVIDER_META.chatgpt.name,
   gemini: PROVIDER_META.gemini.name,
-  claude: PROVIDER_META.claude.name
+  claude: PROVIDER_META.claude.name,
+  antigravity: PROVIDER_META.antigravity.name
 }
 
 function createFallbackTrayNativeImage(

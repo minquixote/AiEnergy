@@ -101,6 +101,7 @@ export function DebugLogView({
     { id: 'chatgpt', label: 'ChatGPT' },
     { id: 'gemini', label: 'Gemini' },
     { id: 'claude', label: 'Claude' },
+    { id: 'antigravity', label: 'Antigravity' },
     { id: 'errors', label: '주의/오류' }
   ]
 
